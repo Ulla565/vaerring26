@@ -157,7 +157,7 @@ body:not(.forklaringer) .forklaring{display:none}
 
 <script>
 // Versjon av appen. Endres hver gang index.html endres, så det er lett å se om telefonen viser siste utgave.
-const APP_VERSJON = "26.11.2026 kl. 12.45";
+const APP_VERSJON = "28.11.2026 kl. 23.45";
 document.getElementById("versjon").textContent = "Versjon " + APP_VERSJON;
 
 // Medlemmene er hardkodet. id = produsentens kåringsnummer i Sauekontrollen.
@@ -757,7 +757,7 @@ async function installer() {
 // Til slutt kontrolleres det om forutsetningene faktisk ble oppfylt.
 // Forslaget kan låses som en gul huskelapp nederst på Logistikk-siden (felles for alle, lagres i Google-regnearket).
 const MAKS_BYTTE = 8;          // høyeste antall som kan velges per retning
-const MAKS_FORINGER = 6;       // antall faste føringer
+const MAKS_FORINGER = 8;       // antall faste føringer
 const MAKS_MAL = 12;           // høyeste «skal ende med» som kan velges
 const BYTTE_MEDLEMMER = 4;     // «ferdig hos de fleste medlemmene»: minst 4 av 6
 const BYTTE_VAERER = 4;        // «flere av værene»: minst 4 værer
