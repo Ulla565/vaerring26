@@ -157,7 +157,7 @@ body:not(.forklaringer) .forklaring{display:none}
 
 <script>
 // Versjon av appen. Endres hver gang index.html endres, så det er lett å se om telefonen viser siste utgave.
-const APP_VERSJON = "26.11.2026 kl. 12.45";
+const APP_VERSJON = "29.11.2026 kl. 20.30";
 document.getElementById("versjon").textContent = "Versjon " + APP_VERSJON;
 
 // Medlemmene er hardkodet. id = produsentens kåringsnummer i Sauekontrollen.
@@ -363,7 +363,8 @@ function klargjorVaerData(rader) {
     for (const v of rader) {
         const m = MEDLEMMER.find(m => nn(m.navn) === nn(v["Hos"]));
         if (m) v["Hos"] = m.navn;
-        else ukjent.push(`${v["Vær"] || v["Kåringsnr"]} («${v["Hos"] || "tom"}»)`);
+        else if (!erDod(v)) ukjent.push(   // en død vær trenger ikke «Hos»
+`${v["Vær"] || v["Kåringsnr"]} («${v["Hos"] || "tom"}»)`);
 
         if (sett.has(v["Kåringsnr"])) dubletter.push(v["Kåringsnr"]);
         sett.add(v["Kåringsnr"]);
@@ -497,7 +498,7 @@ function visVaer(karingsnr, avd) {
     <div class="info">
         <h2>${stjerne(vaer["Kåringsnr"])}${navnHtml(vaer)}${obsMerke(vaer)}</h2>
         <p><b>Kåringsnr:</b> ${esc(vaer["Kåringsnr"])}</p>
-        <p><b>Hos:</b> ${esc(vaer["Hos"])}</p>
+        ${holder(vaer) ? `<p><b>Hos:</b> ${esc(vaer["Hos"])}</p>` : dod ? "" : `<p><b>Hos:</b> –</p>`}
         ${dod ? `<div class="dodboks"><b>▲ Død.</b> ${esc(dodTillegg(vaer))}
             Væren foreslås ikke flyttet, og parringene den rakk å gjøre trekkes fra før kvoten deles på de levende værene.</div>` : ""}
         ${obsAktiv(vaer) ? (() => { const o = obsFor(vaer); return `<div class="feil"><b>Trenger hvile.</b> ${
@@ -757,7 +758,7 @@ async function installer() {
 // Til slutt kontrolleres det om forutsetningene faktisk ble oppfylt.
 // Forslaget kan låses som en gul huskelapp nederst på Logistikk-siden (felles for alle, lagres i Google-regnearket).
 const MAKS_BYTTE = 8;          // høyeste antall som kan velges per retning
-const MAKS_FORINGER = 6;       // antall faste føringer
+const MAKS_FORINGER = 8;       // antall faste føringer
 const MAKS_MAL = 12;           // høyeste «skal ende med» som kan velges
 const BYTTE_MEDLEMMER = 4;     // «ferdig hos de fleste medlemmene»: minst 4 av 6
 const BYTTE_VAERER = 4;        // «flere av værene»: minst 4 værer
