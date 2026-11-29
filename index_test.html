@@ -157,7 +157,7 @@ body:not(.forklaringer) .forklaring{display:none}
 
 <script>
 // Versjon av appen. Endres hver gang index.html endres, så det er lett å se om telefonen viser siste utgave.
-const APP_VERSJON = "29.11.2026 kl. 20.45";
+const APP_VERSJON = "29.11.2026 kl. 21.30";
 document.getElementById("versjon").textContent = "Versjon " + APP_VERSJON;
 
 // Medlemmene er hardkodet. id = produsentens kåringsnummer i Sauekontrollen.
@@ -740,22 +740,7 @@ async function installer() {
 //    - Prioriterte ønsker / faste føringer (inntil MAKS_FORINGER): «denne væren skal fra A til B ved neste flytting».
 //    - Per medlem: «sende fra seg» x værer (også værer som ikke er ferdige), og/eller «skal ende med» x værer.
 //    - Antall værer hver vei i hovedbyttet, valgt hver for seg (f.eks. 4 sørover og 6 nordover).
-// Rekkefølgen i beregningen:
-//    0) Faste føringer.
-//    A) Medlemmer som skal sende fra seg værer (eller har flere enn de skal ende med): de værene som har minst
-//       igjen hos medlemmet flyttes, helst innad i avdelingen.
-//    1) Innad i hver avdeling: en vær som er ferdig hos den som har den, flyttes til et medlem i samme avdeling
-//       som har mer igjen av kvoten. De som har flest søyer igjen å pare per vær de har, får flest.
-//    2) Bytte mellom Nordre og Søndre: foreslås når minst BYTTE_VAERER værer er ferdige hos minst
-//       BYTTE_MEDLEMMER medlemmer (eller når du ber om det). Flyttinger mellom avdelingene fra trinnene over
-//       teller med i antallet. Stjerneværene holdes jevnt fordelt.
-//    B) Medlemmer som fortsatt har færre enn de skal ende med, får værer fra andre (helst i samme avdeling,
-//       helst værer som er ferdige der de står). Ingen tas under sitt eget mål, og ingen uten mål tømmes helt.
-// Et medlem med «skal ende med» tar ikke imot flere værer enn målet.
-// Værer med aktivt hvile-merke (Obs i appdata.csv) flyttes ikke, med mindre de står i en fast føring.
-// De telles likevel med i antallet værer hvert medlem har.
-// Døde værer er helt utenfor beregningen: de flyttes aldri og telles ikke med i antallet.
-// Til slutt kontrolleres det om forutsetningene faktisk ble oppfylt.
+// Beregningen er beskrevet ved lagForslag lenger ned (alle værene planlegges samlet).
 // Forslaget kan låses som en gul huskelapp nederst på Logistikk-siden (felles for alle, lagres i Google-regnearket).
 const MAKS_BYTTE = 12;          // høyeste antall som kan velges per retning
 const MAKS_FORINGER = 10;       // antall faste føringer
@@ -764,8 +749,7 @@ const MAKS_FORINGER = 10;       // antall faste føringer
 const nr3 = nr => String(nr ?? "").slice(-3);
 const nrTag = nr => ` <span class="kaarnr">${esc(nr3(nr))}</span>`;
 const MAKS_MAL = 12;           // høyeste «skal ende med» som kan velges
-const BYTTE_MEDLEMMER = 4;     // «ferdig hos de fleste medlemmene»: minst 4 av 6
-const BYTTE_VAERER = 4;        // «flere av værene»: minst 4 værer
+const BYTTE_MIN = 3;           // hovedflyttingen foreslås når minst så mange værer skal over i én retning
 const FAA_PARRINGER = 3;       // en vær med så mange eller færre parringer der den står, flyttes bare når det trengs
 const MIN_VAERER = 2;          // hvert medlem skal i utgangspunktet ha minst så mange værer med noe igjen å pare
 
@@ -987,45 +971,94 @@ const restI = (avd, nr) => MEDLEMMER.filter(m => m.avd === avd)
 const andreAvd = avd => avd === "Søndre" ? "Nordre" : "Søndre";
 const medlemNavn = navn => MEDLEMMER.find(m => m.navn === navn);
 
-function byttStatus() {
-    const nrs = Object.keys(imp.vaerer).filter(nr => !erDodNr(nr));
-    const ferdige = nrs.filter(nr => MEDLEMMER.filter(m => erFerdig(m, nr)).length >= BYTTE_MEDLEMMER).length;
-    return { ferdige, totalt: nrs.length, trengs: ferdige >= BYTTE_VAERER };
+// ---------- Beregning: alle værene planlegges samlet ----------
+// Hver levende vær får en poengsum for å stå hos hvert medlem neste periode. Appen finner den plasseringen
+// som gir høyest sum for alle værene samlet (ungarsk metode), og flyttingene er forskjellen fra i dag.
+//
+// Poeng for at væren står hos et medlem:
+//    + det som er igjen av kvoten der (andel av kvoten), + ekstra hvis medlemmet ikke har brukt væren før
+//    + det væren kan gjøre hos de andre i den avdelingen (så en vær med mye igjen å gjøre i en avdeling havner der)
+//    − kostnad for å flytte: innad koster lite, mellom nord og sør mer, og enda mer for en vær som ikke har
+//      vært hos alle i avdelingen den står i
+// Regler:
+//    - Hovedflyttingen mellom nord og sør er én samlet kjøretur. Den foreslås når minst BYTTE_MIN værer er klare
+//      til å gå over i én retning, når antallet i byttet er satt for hånd, eller når du ber om det.
+//      Innad i avdelingene foreslås flyttinger fortløpende.
+//    - Innad flyttes en vær når den er ferdig der den står. I hovedflyttingen holder det at den har nådd
+//      MODEN_BYTTE (60 %) av kvoten, så nesten ferdige værer ikke blir stående igjen til neste tur.
+//    - En vær går bare over til den andre avdelingen når den har gått sin runde der den står (parringer hos
+//      minst 2 der, eller ingenting igjen å gjøre der). En vær som nylig kom fra den andre avdelingen, sendes ikke tilbake.
+//    - Værer med FAA_PARRINGER eller færre parringer der de står, flyttes bare når det trengs.
+//    - Værer med hvile-merke flyttes ikke. Døde værer er helt utenfor beregningen.
+//    - Hvert medlem har minst MIN_VAERER værer. Flere værer enn det går til dem som har flest søyer igjen å pare.
+//    - Avdelingene får værer etter hvor mange søyer som mangler paring (±1).
+//    - Stjerneværene fordeles jevnt, med minst én i hver avdeling.
+//    - Prioriterte ønsker, «Sende fra seg», «Ende med» og antall i byttet satt for hånd går foran alt annet.
+const VEKT = {
+    kvote: 10,        // hele kvoten igjen hos medlemmet
+    ny: 4,            // medlemmet har ikke brukt væren før
+    fremtid: 5,       // det væren kan gjøre hos de andre i avdelingen
+    ubrukelig: -2,    // væren har ingenting igjen å gjøre hos medlemmet
+    inn: 2,           // flytting innad
+    kryssRunde: 3,    // over til den andre avdelingen, har vært hos alle der den står
+    kryssDel: 8,      // over til den andre avdelingen, har vært hos 2 der den står
+    ikkeKlar: 50,     // over til den andre avdelingen uten å ha gått sin runde, eller returreise
+    umoden: 25,       // flytting av en vær som ikke er ferdig nok der den står
+    faa: 10,          // flytting av en vær med få parringer der den står
+    plass: 30,        // hver av de første MIN_VAERER plassene hos et medlem
+    ekstra: 36,       // flere plasser, fordelt etter søyer som mangler paring
+    mal: 1000,        // «Ende med»
+    stjerne: 200      // stjerneværene skjevt fordelt
+};
+const MODEN_BYTTE = 0.6;
+const MAKS_PLASSER = 6;   // høyeste antall værer per medlem uten «Ende med»
+const NEG = -1e6;         // umulig
+
+// Ungarsk metode: finner den tildelingen (hver rad til hver sin kolonne) som gir høyest sum. Rader <= kolonner.
+function ungarsk(P) {
+    const n = P.length, m = P[0].length, INF = 1e18;
+    const u = Array(n + 1).fill(0), v = Array(m + 1).fill(0), p = Array(m + 1).fill(0), way = Array(m + 1).fill(0);
+    for (let i = 1; i <= n; i++) {
+        p[0] = i; let j0 = 0;
+        const minv = Array(m + 1).fill(INF), used = Array(m + 1).fill(false);
+        do {
+            used[j0] = true;
+            const i0 = p[j0]; let d = INF, j1 = 0;
+            for (let j = 1; j <= m; j++) if (!used[j]) {
+                const c = -P[i0 - 1][j - 1] - u[i0] - v[j];
+                if (c < minv[j]) { minv[j] = c; way[j] = j0; }
+                if (minv[j] < d) { d = minv[j]; j1 = j; }
+            }
+            for (let j = 0; j <= m; j++) if (used[j]) { u[p[j]] += d; v[j] -= d; } else minv[j] -= d;
+            j0 = j1;
+        } while (p[j0] !== 0);
+        do { const j1 = way[j0]; p[j0] = p[j1]; j0 = j1; } while (j0);
+    }
+    const til = Array(n);
+    for (let j = 1; j <= m; j++) if (p[j]) til[p[j] - 1] = j - 1;
+    return til;
 }
 
-function kombinasjoner(liste, k) {
-    const ut = [];
-    (function gaa(start, valgt) {
-        if (valgt.length === k) { ut.push(valgt.slice()); return; }
-        for (let i = start; i < liste.length; i++) { valgt.push(liste[i]); gaa(i + 1, valgt); valgt.pop(); }
-    })(0, []);
-    return ut;
-}
-
-// Er nøkkel a bedre enn b? Ledd for ledd, første forskjell avgjør.
-function bedre(a, b) {
-    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i];
-    return false;
-}
+const brukteI = (avd, nr) => MEDLEMMER.filter(m => m.avd === avd && utfort(m, nr) > 0).length;
+const andel = (m, nr) => igjenHos(m, nr) / Math.max(1, kvote(m));
 
 function lagForslag(medBytte) {
     // Døde værer er helt utenfor beregningen
     const vaerer = vaerData
         .filter(v => imp.vaerer[v["Kåringsnr"]] && holder(v) && !erDod(v))
-        .map(v => ({ nr: v["Kåringsnr"], navn: v["Vær"], fra: holder(v) }));
+        .map(v => ({ nr: v["Kåringsnr"], navn: v["Vær"], fra: holder(v), hvil: obsAktiv(v) }));
 
     const res = {
         faste: [], foringsfeil: [], utforte: 0, maaGi: [], ekstra: [],
         intern: { "Søndre": [], "Nordre": [] },
-        bytte: { tilSor: [], tilNord: [], onsketSor: 0, onsketNord: 0, auto: null },
+        bytte: { tilSor: [], tilNord: [], auto: null },
         stjerner: null, ferdigOveralt: [], utenForslag: 0, hviler: [],
         dode: vaerData.filter(v => imp.vaerer[v["Kåringsnr"]] && erDod(v)),
-        har: {}, etter: {}, kontroll: []
+        har: {}, etter: {}, kontroll: [], medBytte
     };
-    const flyttet = new Set();
 
-    // 0a) Kontroller de faste føringene. «Fra» i en føring overstyrer hvor væren står.
-    const gyldige = [], brukt = new Set();
+    // 0) Kontroller de faste føringene. «Fra» i en føring overstyrer hvor væren står.
+    const fast = new Map();   // kåringsnr → medlemmet væren skal til
     foringer.forEach((f, i) => {
         if (!f.nr || !f.til) return;   // ikke ferdig utfylt ennå
         if (erDodNr(f.nr)) {
@@ -1038,317 +1071,154 @@ function lagForslag(medBytte) {
         const til = medlemNavn(f.til);
         if (!v) { res.foringsfeil.push(`Ønske ${i + 1}: Fant ikke væren ${f.nr}.`); return; }
         if (til && v.fra.id === til.id) { res.utforte++; return; }   // står allerede der den skal (utført)
-        if (brukt.has(v.nr)) { res.foringsfeil.push(`Ønske ${i + 1}: ${v.navn} har et prioritert ønske fra før. Bare det første brukes.`); return; }
+        if (fast.has(v.nr)) { res.foringsfeil.push(`Ønske ${i + 1}: ${v.navn} har et prioritert ønske fra før. Bare det første brukes.`); return; }
         if (!til || !fra) { res.foringsfeil.push(`Ønske ${i + 1}: Ukjent medlem.`); return; }
         if (fra.id === til.id) { res.foringsfeil.push(`Ønske ${i + 1}: ${v.navn} har samme medlem som fra og til.`); return; }
         v.fra = fra;
-        brukt.add(v.nr);
-        gyldige.push({ v, til });
+        fast.set(v.nr, til);
     });
 
-    // Antall værer per medlem nå (hvilende værer telles med), og hvor mange de får inn og gir fra seg
-    const har = {}, inn = {}, ut = {}, aktive = {};
-    MEDLEMMER.forEach(m => {
-        har[m.id] = vaerer.filter(v => v.fra.id === m.id).length;
-        inn[m.id] = 0; ut[m.id] = 0; aktive[m.id] = aktiveHos(m);
-    });
-    const antallEtter = m => har[m.id] - ut[m.id] + inn[m.id];
     const mal = m => medlemKrav[m.navn].mal;
-    const underMal = m => mal(m) === null ? 0 : Math.max(0, mal(m) - antallEtter(m));
-    const kanTa = m => mal(m) === null || antallEtter(m) < mal(m);
-    const poeng = m => behov(m) / (aktive[m.id] + inn[m.id] + 1);
-    // Nye værer først: 0 = ikke brukt hos medlemmet, 1 = brukt under halve kvoten, 2 = brukt mer
-    const bruktGrad = (m, nr) => { const u = utfort(m, nr); return u === 0 ? 0 : u < kvote(m) / 2 ? 1 : 2; };
-    const mottaker = (liste, v) => {
-        const mulige = liste.filter(m => m.id !== v.fra.id && kanTa(m));
-        const sorter = (a, b) => underMal(b) - underMal(a) || bruktGrad(a, v.nr) - bruktGrad(b, v.nr) ||
-            poeng(b) - poeng(a) || igjenHos(b, v.nr) - igjenHos(a, v.nr);
-        // Helst en som har noe igjen å pare med væren; ellers den som trenger flest værer
-        return mulige.filter(m => igjenHos(m, v.nr) > 0).sort(sorter)[0] || mulige.sort(sorter)[0];
-    };
-    const flytt = (v, til, liste, merke) => {
-        inn[til.id]++; ut[v.fra.id]++; flyttet.add(v.nr);
-        liste.push({ ...v, til, merke });
-    };
-
-    // 0b) Faste føringer
-    gyldige.forEach(({ v, til }) => flytt(v, til, res.faste, "Prioritert"));
-
-    // Værer med hvile-merke foreslås ikke flyttet
-    const hviler = new Set(vaerer.filter(v => !flyttet.has(v.nr) &&
-        obsAktiv(vaerData.find(x => x["Kåringsnr"] === v.nr))).map(v => v.nr));
-    res.hviler = vaerer.filter(v => hviler.has(v.nr));
-    const ledig = v => !flyttet.has(v.nr) && !hviler.has(v.nr);
-
-    // Værer med FAA_PARRINGER eller færre parringer der de står, foreslås ikke flyttet bare fordi de er ferdige.
-    // De kan likevel flyttes når det trengs: prioriterte ønsker, «sende fra seg», bytte med antall satt for hånd
-    // (der velges de sist), og «ende med» innad i avdelingen. Mellom nord og sør flyttes de ikke for å nå
-    // «ende med», og automatisk bytte tar dem ikke med.
-    const faa = v => utfort(v.fra, v.nr) <= FAA_PARRINGER && !erFerdig(v.fra, v.nr);   // nådd kvoten = ferdig, uansett antall
-
-    // Flytting mellom nord og sør: helst værer som har «gått sin runde» i avdelingen de står i, dvs. har
-    // parringer hos flere (aller helst alle) medlemmene der, eller er ferdige hos alle der.
-    // Unngå returreiser: en vær som har parringer i den andre avdelingen, men ikke har gått sin runde der den
-    // står, har nylig kommet derfra og sendes ikke tilbake. (Automatisk bytte tar den ikke med. Ellers velges
-    // den sist, bare når det trengs.)
-    const parringerI = (avd, nr) => MEDLEMMER.filter(m => m.avd === avd).reduce((s, m) => s + utfort(m, nr), 0);
-    const brukteI = (avd, nr) => MEDLEMMER.filter(m => m.avd === avd && utfort(m, nr) > 0).length;
+    const gi = m => medlemKrav[m.navn].gi || 0;
     const klar = v => brukteI(v.fra.avd, v.nr) >= 2 || restI(v.fra.avd, v.nr) === 0;
-    const retur = (v, tilAvd) => tilAvd !== v.fra.avd && parringerI(tilAvd, v.nr) > 0 && !klar(v);
-    // Rang for å flytte væren over til den andre avdelingen (lavest er best):
-    // 0 = har gått sin runde, 1 = vanlig, 2 = få parringer der den står, 3 = returreise
-    const krysRang = v => retur(v, andreAvd(v.fra.avd)) ? 3 : faa(v) ? 2 : klar(v) ? 0 : 1;
-    const unngaa = v => krysRang(v) >= 2;
+    const fullRunde = v => brukteI(v.fra.avd, v.nr) >= 3 || restI(v.fra.avd, v.nr) === 0;
+    const retur = (v, avd) => avd !== v.fra.avd && !klar(v) && MEDLEMMER.some(m => m.avd === avd && utfort(m, v.nr) > 0);
+    const faa = v => utfort(v.fra, v.nr) <= FAA_PARRINGER && !erFerdig(v.fra, v.nr);
+    const moden = v => medBytte ? utfort(v.fra, v.nr) >= MODEN_BYTTE * kvote(v.fra) : erFerdig(v.fra, v.nr);
 
-    // Sender «trengs» værer fra medlemmet m. Rekkefølge: værer som kan bli i avdelingen, så værer som kan gå
-    // til den andre avdelingen uten å være en returreise (helst ikke værer med få parringer), og til slutt
-    // returreiser. Innenfor hver gruppe: de som har minst igjen hos m først.
-    // Med kunGode = true (for «Ende med») sendes ikke værer med få parringer eller returreiser over til den
-    // andre avdelingen. «Sende fra seg» er et uttrykkelig krav og kan bruke alle.
-    const sendUt = (m, trengs, kunGode = false) => {
-        while (trengs > 0) {
-            const valg = vaerer.filter(v => v.fra.id === m.id && ledig(v)).map(v => {
-                const samme = mottaker(MEDLEMMER.filter(x => x.avd === m.avd), v);
-                const andre = samme || (kunGode && unngaa(v)) ? null : mottaker(MEDLEMMER.filter(x => x.avd !== m.avd), v);
-                const til = samme || andre;
-                const rang = samme ? 0 : 1 + krysRang(v);
-                return { v, til, rang };
-            }).filter(x => x.til)
-              .sort((a, b) => a.rang - b.rang || igjenHos(m, a.v.nr) - igjenHos(m, b.v.nr))[0];
-
-            if (!valg) break;
-            flytt(valg.v, valg.til, res.maaGi);
-            trengs--;
+    // Poeng for at væren v står hos medlemmet m neste periode
+    const verdi = (v, m) => {
+        if (fast.has(v.nr)) return fast.get(v.nr).id === m.id ? 0 : NEG;
+        let p = igjenHos(m, v.nr) > 0
+            ? VEKT.kvote * andel(m, v.nr) + (utfort(m, v.nr) === 0 ? VEKT.ny : 0)
+            : VEKT.ubrukelig;
+        const andre = MEDLEMMER.filter(x => x.avd === m.avd && x.id !== m.id);
+        p += VEKT.fremtid * andre.reduce((s, x) => s + andel(x, v.nr), 0) / andre.length;
+        if (m.id === v.fra.id) return p;
+        if (v.hvil) return NEG;
+        if (m.avd !== v.fra.avd) {
+            if (!medBytte) return NEG;   // utenom hovedflyttingen går ingen over (bortsett fra prioriterte ønsker)
+            if (!klar(v) || retur(v, m.avd)) p -= VEKT.ikkeKlar;
+            p -= fullRunde(v) ? VEKT.kryssRunde : VEKT.kryssDel;
+        } else p -= VEKT.inn;
+        if (gi(v.fra) === 0) {   // «Sende fra seg» kan sende alle værene medlemmet har
+            if (!moden(v)) p -= VEKT.umoden;
+            if (faa(v)) p -= VEKT.faa;
         }
+        return p;
     };
 
-    // A) Medlemmer som skal sende fra seg værer (krav «sende fra seg»)
-    for (const m of MEDLEMMER) {
-        const trengs = (medlemKrav[m.navn].gi || 0) - ut[m.id];
-        if (trengs > 0) sendUt(m, trengs);
+    // Plasser hos hvert medlem. De første MIN_VAERER gir stor bonus, de neste etter søyer som mangler paring.
+    // Med «Ende med» gir de første x plassene svært stor bonus, og flere plasser gir like stor straff.
+    const totBehov = MEDLEMMER.reduce((s, m) => s + behov(m), 0) || 1;
+    const plasser = [];
+    MEDLEMMER.forEach(m => {
+        const x = mal(m);
+        for (let j = 1; j <= Math.max(MAKS_PLASSER, x ?? 0); j++) plasser.push({ m, min: x === null && j <= MIN_VAERER, bonus:
+            x !== null ? (j <= x ? VEKT.mal : -VEKT.mal)
+                       : j <= MIN_VAERER ? VEKT.plass : VEKT.ekstra * behov(m) / totBehov / (j - 1) });
+    });
+
+    // Fordeling mellom avdelingene ut fra søyer som mangler paring
+    const totalt = vaerer.length;
+    const bN = MEDLEMMER.filter(m => m.avd === "Nordre").reduce((s, m) => s + behov(m), 0);
+    const malN = Math.round(totalt * bN / totBehov);
+    const naaN = vaerer.filter(v => v.fra.avd === "Nordre").length;
+    const manSor = byttAntall.tilSor, manNord = byttAntall.tilNord;
+
+    // Stjerneværene: prøv alle fordelinger der de er jevnt fordelt (minst én i hver avdeling), velg den beste
+    const stj = vaerer.filter(v => erStjerne(v.nr));
+    const fordelinger = [];
+    for (let mask = 0; mask < 1 << stj.length; mask++) {
+        const n = stj.filter((_, i) => mask & 1 << i).length, s = stj.length - n;
+        if (Math.abs(n - s) > 1 || (stj.length >= 2 && (n === 0 || s === 0))) continue;
+        fordelinger.push(new Map(stj.map((v, i) => [v.nr, mask & 1 << i ? "Nordre" : "Søndre"])));
     }
+    if (!fordelinger.length) fordelinger.push(new Map());
 
-
-    // 1) Innad i avdelingene. Mottakeren må ha noe igjen å pare med væren. Helst en som er under «Ende med».
-    //    Er alle på eller over målet sitt, kan væren likevel byttes: mottakeren tar imot denne og sender fra seg
-    //    en annen i trinn A2, så antallet blir riktig og værene roterer.
-    const sorterMottaker = v => (a, b) => underMal(b) - underMal(a) || bruktGrad(a, v.nr) - bruktGrad(b, v.nr) ||
-        poeng(b) - poeng(a) || igjenHos(b, v.nr) - igjenHos(a, v.nr);
-    const overMal = m => mal(m) === null ? 0 : Math.max(0, antallEtter(m) + 1 - mal(m));
-    for (const v of vaerer) {
-        if (!ledig(v) || !erFerdig(v.fra, v.nr) || faa(v)) continue;
-        const mulige = MEDLEMMER.filter(m => m.avd === v.fra.avd && m.id !== v.fra.id && igjenHos(m, v.nr) > 0);
-        const til = mulige.filter(kanTa).sort(sorterMottaker(v))[0]
-                 || mulige.slice().sort((a, b) => overMal(a) - overMal(b) || sorterMottaker(v)(a, b))[0];
-        if (til) flytt(v, til, res.intern[v.fra.avd]);   // ellers: kanskje over til den andre avdelingen
-    }
-
-    // A2) «Ende med» i hver avdeling:
-    //  a) Har avdelingen til sammen flere værer enn medlemmene skal ende med, sendes overskuddet til den andre
-    //     avdelingen. De beste værene i hele avdelingen velges, uansett hvem som har dem: helst værer som har
-    //     gått sin runde (parringer hos flere der), aldri returreiser hvis det kan unngås.
-    //  b) Deretter jevnes antallet ut innad: de som har for mange, sender til dem som har for få.
-    //  Medlemmer uten «Ende med» tømmes aldri helt.
-    for (const avd of AVDELINGER) {
-        const ms = MEDLEMMER.filter(m => m.avd === avd);
-        const over = m => mal(m) === null ? 0 : Math.max(0, antallEtter(m) - mal(m));
-        const sum = fn => ms.reduce((s, m) => s + fn(m), 0);
-        let eksport = sum(over) - sum(underMal);
-        while (eksport > 0) {
-            const valg = vaerer.filter(v => v.fra.avd === avd && ledig(v) && !unngaa(v) && (mal(v.fra) !== null || antallEtter(v.fra) > 1))
-                .map(v => ({ v, til: mottaker(MEDLEMMER.filter(x => x.avd !== avd), v) }))
-                .filter(x => x.til)
-                .sort((a, b) => krysRang(a.v) - krysRang(b.v) ||                       // helst gått sin runde
-                    Number(over(b.v.fra) > 0) - Number(over(a.v.fra) > 0) ||           // helst fra en som har for mange
-                    brukteI(avd, b.v.nr) - brukteI(avd, a.v.nr) ||                     // brukt hos flest
-                    igjenHos(a.v.fra, a.v.nr) - igjenHos(b.v.fra, b.v.nr))[0];          // minst igjen der den står
-            if (!valg) break;
-            flytt(valg.v, valg.til, res.maaGi);
-            eksport--;
-        }
-        for (let runde = 0; runde < 40; runde++) {
-            const giver = ms.filter(m => over(m) > 0).sort((a, b) => over(b) - over(a))[0];
-            if (!giver) break;
-            const mottakere = ms.filter(m => underMal(m) > 0);
-            if (!mottakere.length) { sendUt(giver, over(giver), true); break; }   // ingen i avdelingen har plass
-            const valg = vaerer.filter(v => v.fra.id === giver.id && ledig(v)).flatMap(v => mottakere.map(m => ({ v, m })))
-                .sort((a, b) => Number(igjenHos(b.m, b.v.nr) > 0) - Number(igjenHos(a.m, a.v.nr) > 0) ||   // mottakeren har noe igjen
-                    igjenHos(giver, a.v.nr) - igjenHos(giver, b.v.nr) ||                                      // minst igjen hos giveren
-                    underMal(b.m) - underMal(a.m))[0];
-            if (!valg) break;
-            flytt(valg.v, valg.m, res.maaGi);
-        }
-    }
-
-    // Stjerner per avdeling: [Nordre, Søndre], før og etter alle flyttinger
-    const stjerneI = avd => vaerer.filter(v => erStjerne(v.nr) && v.fra.avd === avd).length;
-    const foer = [stjerneI("Nordre"), stjerneI("Søndre")];
-    const flyttStjerner = (fra, liste) => {
-        const s = fra.slice();
-        liste.filter(x => erStjerne(x.nr) && x.fra.avd !== x.til.avd).forEach(x => {
-            if (x.til.avd === "Nordre") { s[0]++; s[1]--; } else { s[0]--; s[1]++; }
-        });
-        return s;
-    };
-    const alleFlytt = () => [...res.faste, ...res.maaGi, ...res.intern["Søndre"], ...res.intern["Nordre"],
-        ...res.bytte.tilSor, ...res.bytte.tilNord, ...res.ekstra];
-    const kryss = (fraAvd, tilAvd) => alleFlytt().filter(x => x.fra.avd === fraAvd && x.til.avd === tilAvd).length;
-
-    // 2) Bytte mellom Nordre og Søndre
-    const b = res.bytte;
-
-    // Automatisk antall: bare så mange som trengs.
-    //  1) Værer som er ferdige hos alle i sin avdeling, men har mer igjen å gjøre i den andre, må over.
-    //  2) Værene fordeles mellom avdelingene i forhold til hvor mange søyer som er igjen å pare («Mangler paring»).
-    //     Hvilende værer telles med. Avdelingen som har for få, får det den mangler.
-    // Er bare én retning satt for hånd, justeres den andre så fordelingen blir riktig.
-    {
-        const sumI = (avd, fn) => MEDLEMMER.filter(m => m.avd === avd).reduce((s, m) => s + fn(m), 0);
-        // Antall i Nordre før noen flytting mellom avdelingene
-        const forN = sumI("Nordre", antallEtter) - kryss("Søndre", "Nordre") + kryss("Nordre", "Søndre");
-        const totalt = sumI("Nordre", antallEtter) + sumI("Søndre", antallEtter);
-        const bN = sumI("Nordre", behov), bS = sumI("Søndre", behov);
-        const malNord = bN + bS > 0 ? Math.round(totalt * bN / (bN + bS)) : forN;
-        const diff = malNord - forN;   // > 0: Nordre trenger flere, < 0: Søndre trenger flere
-        // Værer som er ferdige i sin avdeling og har mer igjen å gjøre i den andre
-        const maaOver = avd => vaerer.filter(v => v.fra.avd === avd && ledig(v) && !unngaa(v) &&
-            restI(avd, v.nr) === 0 && restI(andreAvd(avd), v.nr) > 0).length;
-        const ferdigSor = maaOver("Nordre"), ferdigNord = maaOver("Søndre");
-        const s = byttAntall.tilSor, n = byttAntall.tilNord;
-        let tilSor, tilNord;
-        if (s === AUTO && n === AUTO) {
-            tilSor = ferdigSor; tilNord = ferdigNord;
-            const netto = tilNord - tilSor;   // netto til Nordre
-            if (netto < diff) tilNord += diff - netto; else if (netto > diff) tilSor += netto - diff;
-        }
-        else if (s === AUTO) { tilNord = n; tilSor = Math.max(0, n - diff); }
-        else if (n === AUTO) { tilSor = s; tilNord = Math.max(0, s + diff); }
-        else { tilSor = s; tilNord = n; }
-        b.onsketSor = Math.min(tilSor, 10); b.onsketNord = Math.min(tilNord, 10);
-        b.auto = { malNord, malSor: totalt - malNord, forN, forS: totalt - forN, totalt, diff, ferdigSor, ferdigNord };
-    }
-
-    if (medBytte) {
-        const kandidater = avd => vaerer
-            .filter(v => v.fra.avd === avd && ledig(v))
-            .map(v => ({ ...v, poeng: restI(andreAvd(avd), v.nr) - restI(avd, v.nr), annet: restI(andreAvd(avd), v.nr) }))
-            .filter(v => v.annet > 0)   // må ha noe igjen å gjøre i den andre avdelingen
-            // Værer med få parringer og værer som nylig kom fra den andre avdelingen tas bare med når antallet
-            // i den retningen er satt for hånd, og da sist
-            .filter(v => !unngaa(v) || byttAntall[avd === "Nordre" ? "tilSor" : "tilNord"] !== AUTO)
-            .sort((a, b) => krysRang(a) - krysRang(b) || brukteI(avd, b.nr) - brukteI(avd, a.nr) || b.poeng - a.poeng)
-            .slice(0, 10);
-
-        const nord = kandidater("Nordre"), sor = kandidater("Søndre");
-
-        // Automatisk retning: tilpass etter hvor mange som faktisk kan sendes den andre veien,
-        // så avdelingene ender med riktig fordeling selv om én retning mangler værer.
-        const muligSor = kryss("Nordre", "Søndre") + Math.min(Math.max(0, b.onsketSor - kryss("Nordre", "Søndre")), nord.length);
-        const muligNord = kryss("Søndre", "Nordre") + Math.min(Math.max(0, b.onsketNord - kryss("Søndre", "Nordre")), sor.length);
-        if (byttAntall.tilNord === AUTO) b.onsketNord = Math.min(b.onsketNord, Math.max(0, muligSor + b.auto.diff));
-        if (byttAntall.tilSor === AUTO) b.onsketSor = Math.min(b.onsketSor, Math.max(0, muligNord - b.auto.diff));
-        const kSor = Math.min(Math.max(0, b.onsketSor - kryss("Nordre", "Søndre")), nord.length);    // Nordre → Søndre
-        const kNord = Math.min(Math.max(0, b.onsketNord - kryss("Søndre", "Nordre")), sor.length);  // Søndre → Nordre
-
-        if (kSor + kNord > 0) {
-            const [baseN, baseS] = flyttStjerner(foer, alleFlytt());
-            let beste = null;
-            for (const n of kombinasjoner(nord, kSor)) {
-                const sn = n.filter(v => erStjerne(v.nr)).length;
-                const sumN = n.reduce((t, v) => t + v.poeng, 0);
-                for (const so of kombinasjoner(sor, kNord)) {
-                    const ss = so.filter(v => erStjerne(v.nr)).length;
-                    const rangSum = n.concat(so).reduce((t, v) => t + krysRang(v), 0);
-                    const nNord = baseN - sn + ss, nSor = baseS - ss + sn;
-                    const straff = Math.max(0, Math.abs(nNord - nSor) - 1);
-                    const sum = sumN + so.reduce((t, v) => t + v.poeng, 0);
-                    // Rekkefølge: stjerner jevnt fordelt, helst værer som har gått sin runde (lavest rang),
-                    // flest parringer igjen i den andre avdelingen, færrest stjerner flyttet.
-                    const nokkel = [-straff, -rangSum, sum, -(sn + ss)];
-                    if (!beste || bedre(nokkel, beste.nokkel)) beste = { n, so, nokkel };
+    let beste = null;
+    for (const avdFor of fordelinger) {
+        const B = vaerer.map(v => plasser.map(p => {
+            const x = verdi(v, p.m);
+            if (x <= NEG / 2) return NEG;
+            // Plassene for «minst MIN_VAERER» teller bare værer som har noe igjen å pare hos medlemmet
+            const bonus = p.min && igjenHos(p.m, v.nr) === 0 ? 0 : p.bonus;
+            return x + bonus - (avdFor.has(v.nr) && p.m.avd !== avdFor.get(v.nr) ? VEKT.stjerne : 0);
+        }));
+        // Antall i byttet, fordelingen mellom avdelingene og «Sende fra seg» styres med tillegg som
+        // justeres til kravet er oppfylt
+        let lN = 0, lSor = 0, lNord = 0, til = null;
+        const lGi = Object.fromEntries(MEDLEMMER.map(m => [m.id, 0]));
+        for (let runde = 0; runde < 80; runde++) {
+            til = ungarsk(vaerer.map((v, i) => plasser.map((p, j) => {
+                let x = B[i][j];
+                if (x <= NEG / 2) return x;
+                if (p.m.avd === "Nordre") x += lN;
+                if (v.fra.avd === "Nordre" && p.m.avd === "Søndre") x += lSor;
+                if (v.fra.avd === "Søndre" && p.m.avd === "Nordre") x += lNord;
+                if (p.m.id === v.fra.id) x -= lGi[v.fra.id];
+                return x;
+            })));
+            const hos = i => plasser[til[i]].m;
+            const nSor = vaerer.filter((v, i) => v.fra.avd === "Nordre" && hos(i).avd === "Søndre").length;
+            const nNord = vaerer.filter((v, i) => v.fra.avd === "Søndre" && hos(i).avd === "Nordre").length;
+            const nN = naaN - nSor + nNord;
+            let endret = false;
+            if (medBytte) {
+                if (manSor !== AUTO && nSor !== manSor) { lSor += nSor < manSor ? 2 : -2; endret = true; }
+                if (manNord !== AUTO && nNord !== manNord) { lNord += nNord < manNord ? 2 : -2; endret = true; }
+                if (manSor === AUTO && manNord === AUTO) {
+                    if (nN > malN + 1) { lN -= 1; endret = true; }
+                    else if (nN < malN - 1) { lN += 1; endret = true; }
                 }
             }
-            const tildel = (liste, tilAvd, ut) => liste.forEach(v => {
-                const til = mottaker(MEDLEMMER.filter(m => m.avd === tilAvd), v);
-                if (til) flytt(v, til, ut);   // ingen plass (alle har nådd målet sitt): væren blir stående
+            MEDLEMMER.forEach(m => {
+                if (!gi(m)) return;
+                const ut = vaerer.filter((v, i) => v.fra.id === m.id && hos(i).id !== m.id).length;
+                if (ut < gi(m)) { lGi[m.id] += 2; endret = true; }
             });
-            tildel(beste.n, "Søndre", b.tilSor);
-            tildel(beste.so, "Nordre", b.tilNord);
+            if (!endret) break;
         }
+        const sum = til.reduce((t, j, i) => t + B[i][j], 0);
+        if (!beste || sum > beste.sum) beste = { sum, til };
     }
 
-    // B) Fyll opp medlemmer som har færre enn de skal ende med
-    const kanAvgi = d => mal(d) === null ? antallEtter(d) > 1 : antallEtter(d) > mal(d);
-    for (let runde = 0; runde < 40; runde++) {
-        const m = MEDLEMMER.filter(x => underMal(x) > 0).sort((a, c) => underMal(c) - underMal(a))[0];
-        if (!m) break;
-        const [sN, sS] = flyttStjerner(foer, alleFlytt());
-        // 1 hvis flyttingen gjør stjernefordelingen skjevere enn én i forskjell
-        const stjerneStraff = v => {
-            if (!erStjerne(v.nr) || v.fra.avd === m.avd) return 0;
-            const n = m.avd === "Nordre" ? sN + 1 : sN - 1, s = m.avd === "Nordre" ? sS - 1 : sS + 1;
-            return Math.abs(n - s) > 1 ? 1 : 0;
-        };
-        const kilde = vaerer
-            .filter(v => ledig(v) && v.fra.id !== m.id && kanAvgi(v.fra) && (v.fra.avd === m.avd || !unngaa(v)))
-            .sort((a, c) =>
-                (a.fra.avd === m.avd ? 0 : 1) - (c.fra.avd === m.avd ? 0 : 1) ||   // helst samme avdeling
-                stjerneStraff(a) - stjerneStraff(c) ||                             // hold stjernene jevnt fordelt
-                (a.fra.avd === m.avd ? 0 : krysRang(a)) - (c.fra.avd === m.avd ? 0 : krysRang(c)) ||   // over til andre avd.: helst værer som har gått sin runde
-                Number(faa(a)) - Number(faa(c)) ||                                 // helst ikke værer med få parringer
-                Number(erFerdig(c.fra, c.nr)) - Number(erFerdig(a.fra, a.nr)) ||   // helst ferdig der den står
-                igjenHos(m, c.nr) - igjenHos(m, a.nr) ||                           // mest igjen hos mottakeren
-                antallEtter(c.fra) - antallEtter(a.fra))[0];                       // fra den som har flest
-        if (!kilde) break;
-        flytt(kilde, m, res.ekstra);
-    }
+    // Flyttingene er forskjellen fra i dag
+    const slutt = new Map();
+    vaerer.forEach((v, i) => {
+        const til = plasser[beste.til[i]].m;
+        slutt.set(v.nr, til);
+        if (til.id === v.fra.id) {
+            if (v.hvil) res.hviler.push(v);
+            else if (erFerdig(v.fra, v.nr) && restI("Nordre", v.nr) + restI("Søndre", v.nr) === 0) res.ferdigOveralt.push(v);
+            else res.utenForslag++;
+            return;
+        }
+        const x = { ...v, til };
+        if (fast.has(v.nr)) res.faste.push({ ...x, merke: "Prioritert" });
+        else if (til.avd !== v.fra.avd) (til.avd === "Søndre" ? res.bytte.tilSor : res.bytte.tilNord).push(x);
+        else if (gi(v.fra) > 0) res.maaGi.push(x);
+        else res.intern[v.fra.avd].push(x);
+    });
 
-    // C) Ingen skal i utgangspunktet ha færre enn MIN_VAERER værer med noe igjen å pare. Mangler noen, hentes
-    //    værer som er nye eller lite brukt hos mottakeren, helst fra samme avdeling, helst værer som er ferdige
-    //    eller har minst igjen der de står. Den som gir, beholder selv minst MIN_VAERER.
-    const sluttHos = () => {
-        const s = new Map(vaerer.map(v => [v.nr, v.fra]));
-        alleFlytt().forEach(x => s.set(x.nr, x.til));
-        return s;
+    const flytt = [...res.faste, ...res.maaGi, ...res.intern["Søndre"], ...res.intern["Nordre"], ...res.bytte.tilSor, ...res.bytte.tilNord];
+    const kryss = (fraAvd, tilAvd) => flytt.filter(x => x.fra.avd === fraAvd && x.til.avd === tilAvd).length;
+    const iAvd = (avd, hent) => vaerer.filter(v => erStjerne(v.nr) && hent(v).avd === avd).length;
+    res.stjerner = {
+        foer: [iAvd("Nordre", v => v.fra), iAvd("Søndre", v => v.fra)],
+        etter: [iAvd("Nordre", v => slutt.get(v.nr)), iAvd("Søndre", v => slutt.get(v.nr))]
     };
-    const brukbareHos = (m, s) => vaerer.filter(v => s.get(v.nr).id === m.id && igjenHos(m, v.nr) > 0).length;
-    for (let runde = 0; runde < 20; runde++) {
-        const s = sluttHos();
-        const m = MEDLEMMER.filter(x => brukbareHos(x, s) < MIN_VAERER)
-            .sort((a, c) => brukbareHos(a, s) - brukbareHos(c, s) || behov(c) - behov(a))[0];
-        if (!m) break;
-        const [sN, sS] = flyttStjerner(foer, alleFlytt());
-        const stjerneStraff = v => {
-            if (!erStjerne(v.nr) || v.fra.avd === m.avd) return 0;
-            const n = m.avd === "Nordre" ? sN + 1 : sN - 1, so = m.avd === "Nordre" ? sS - 1 : sS + 1;
-            return Math.abs(n - so) > 1 ? 1 : 0;
-        };
-        const kilde = vaerer
-            .filter(v => ledig(v) && v.fra.id !== m.id && igjenHos(m, v.nr) > 0 && kanAvgi(v.fra) &&
-                brukbareHos(v.fra, s) - (igjenHos(v.fra, v.nr) > 0 ? 1 : 0) >= MIN_VAERER &&
-                (v.fra.avd === m.avd || !unngaa(v)))
-            .sort((a, c) =>
-                (a.fra.avd === m.avd ? 0 : 1) - (c.fra.avd === m.avd ? 0 : 1) ||   // helst samme avdeling
-                stjerneStraff(a) - stjerneStraff(c) ||                             // hold stjernene jevnt fordelt
-                bruktGrad(m, a.nr) - bruktGrad(m, c.nr) ||                         // nye eller lite brukt hos mottakeren
-                Number(erFerdig(c.fra, c.nr)) - Number(erFerdig(a.fra, a.nr)) ||   // helst ferdig der den står
-                igjenHos(a.fra, a.nr) - igjenHos(c.fra, c.nr) ||                   // minst igjen der den står
-                igjenHos(m, c.nr) - igjenHos(m, a.nr))[0];                         // mest igjen hos mottakeren
-        if (!kilde) break;
-        flytt(kilde, m, res.ekstra);
-    }
-
-    for (const v of vaerer) {
-        if (!ledig(v)) continue;
-        if (erFerdig(v.fra, v.nr) && restI("Nordre", v.nr) + restI("Søndre", v.nr) === 0) res.ferdigOveralt.push(v);
-        else res.utenForslag++;
-    }
-
-    res.stjerner = { foer, etter: flyttStjerner(foer, alleFlytt()) };
-    MEDLEMMER.forEach(m => { res.har[m.navn] = har[m.id]; res.etter[m.navn] = antallEtter(m); });
+    MEDLEMMER.forEach(m => {
+        res.har[m.navn] = vaerer.filter(v => v.fra.id === m.id).length;
+        res.etter[m.navn] = vaerer.filter(v => slutt.get(v.nr).id === m.id).length;
+    });
+    // Klare til å gå over i hovedflyttingen: har gått sin runde og er nesten ferdige der de står
+    const klarKryss = avd => vaerer.filter(v => v.fra.avd === avd && !v.hvil && !fast.has(v.nr) && klar(v) && !faa(v) &&
+        utfort(v.fra, v.nr) >= MODEN_BYTTE * kvote(v.fra) && restI(andreAvd(avd), v.nr) > 0).length;
+    res.bytte.auto = { malNord: malN, malSor: totalt - malN, forN: naaN, forS: totalt - naaN, totalt,
+        klarSor: klarKryss("Nordre"), klarNord: klarKryss("Søndre") };
 
     // ---------- Kontroll: ble forutsetningene oppfylt? ----------
-    const minKryss = res.ekstra.filter(x => x.fra.avd !== x.til.avd);
     const K = res.kontroll;
     const fylteForinger = foringer.filter(f => f.nr && f.til && !erDodNr(f.nr)).length;
     if (fylteForinger - res.utforte > 0) K.push({ ok: res.faste.length === fylteForinger - res.utforte,
@@ -1357,71 +1227,39 @@ function lagForslag(medBytte) {
     MEDLEMMER.forEach(m => {
         const k = medlemKrav[m.navn];
         if (k.gi !== null) {
-            const ok = ut[m.id] >= k.gi;
-            const hvil = vaerer.filter(v => v.fra.id === m.id && hviler.has(v.nr)).length;
-            K.push({ ok, tekst: `${m.navn} sender fra seg ${ut[m.id]} værer (krav: ${k.gi}).` +
+            const ut = flytt.filter(x => x.fra.id === m.id).length, ok = ut >= k.gi;
+            const hvil = vaerer.filter(v => v.fra.id === m.id && v.hvil).length;
+            K.push({ ok, tekst: `${m.navn} sender fra seg ${ut} værer (krav: ${k.gi}).` +
                 (ok ? "" : hvil ? ` ${hvil} av værene ${m.navn} har, hviler.` : " Fant ingen som kan ta imot flere.") });
         }
         if (k.mal !== null) {
-            const n = antallEtter(m), ok = n === k.mal;
+            const n = res.etter[m.navn], ok = n === k.mal;
             K.push({ ok, tekst: `${m.navn} ender med ${n} værer (ønsket: ${k.mal}).` +
-                (ok ? "" : n < k.mal ? " Fant ikke flere værer som kan flyttes hit uten å tømme andre."
-                                     : " De andre værene kan ikke flyttes: de hviler, har et prioritert ønske, har få parringer der de står eller kom nylig fra den andre avdelingen.") });
+                (ok ? "" : n < k.mal ? " Fant ikke flere værer som kan flyttes hit."
+                                     : " De andre værene kan ikke flyttes: de hviler eller har et prioritert ønske.") });
         }
+        const brukbare = vaerer.filter(v => slutt.get(v.nr).id === m.id && igjenHos(m, v.nr) > 0).length;
+        if (brukbare < MIN_VAERER && k.mal === null) K.push({ ok: false,
+            tekst: `${m.navn} har bare ${brukbare} ${brukbare === 1 ? "vær" : "værer"} med noe igjen å pare etter flyttingene (minst ${MIN_VAERER}). ` +
+                   (medBytte ? "" : "Det kan løses ved neste hovedflytting, ") + "eller legg inn et prioritert ønske." });
     });
 
-    {
-        const s = sluttHos();
-        MEDLEMMER.forEach(m => {
-            const n = brukbareHos(m, s);
-            if (n < MIN_VAERER) K.push({ ok: false,
-                tekst: `${m.navn} har bare ${n} ${n === 1 ? "vær" : "værer"} med noe igjen å pare etter flyttingene (minst ${MIN_VAERER}). ` +
-                       "Fant ingen flere som kan flyttes hit uten at andre får for få. Legg inn et prioritert ønske om nødvendig." });
-        });
-    }
-
     const [stN, stS] = res.stjerner.etter;
-    if ((stN === 0 || stS === 0) && STJERNER.filter(nr => !erDodNr(nr)).length >= 2) K.push({ ok: false,
-        tekst: `${stN === 0 ? "Nordre" : "Søndre"} står uten stjernevær etter flyttingene (Nordre ${stN} / Søndre ${stS}). ` +
-               "Sjekk de prioriterte ønskene, eller legg inn et ønske som flytter en stjernevær dit." });
+    if ((stN === 0 || stS === 0) && stj.length >= 2) K.push({ ok: false,
+        tekst: `${stN === 0 ? "Nordre" : "Søndre"} står uten stjernevær etter flyttingene (Nordre ${stN} / Søndre ${stS}).` +
+               (medBytte ? "" : " Det rettes ved neste hovedflytting, eller med et prioritert ønske.") });
 
     if (medBytte) {
-        const sjekk = (fraAvd, tilAvd, onsket, retning) => {
-            const n = kryss(fraAvd, tilAvd);
-            const auto = byttAntall[tilAvd === "Søndre" ? "tilSor" : "tilNord"] === AUTO;
-            let tekst = `${retning}: ${n} foreslått (ønsket: ${onsket}${auto ? ", automatisk" : ""}).`;
-            if (n < onsket) {
-                const iAvd = vaerer.filter(v => v.fra.avd === fraAvd);
-                const deler = [];
-                const hvil = iAvd.filter(v => hviler.has(v.nr)).length;
-                const andre = iAvd.filter(v => flyttet.has(v.nr) && kryssEn(v) === false).length;
-                const ingenRest = iAvd.filter(v => ledig(v) && restI(tilAvd, v.nr) === 0).length;
-                if (hvil) deler.push(`${hvil} hviler`);
-                if (andre) deler.push(`${andre} flyttes allerede innad`);
-                if (ingenRest) deler.push(`${ingenRest} har ingen igjen å pare i ${tilAvd}`);
-                const fa = auto ? iAvd.filter(v => ledig(v) && faa(v) && restI(tilAvd, v.nr) > 0).length : 0;
-                if (fa) deler.push(`${fa} har ${FAA_PARRINGER} eller færre parringer der de står`);
-                const ret = auto ? iAvd.filter(v => ledig(v) && !faa(v) && restI(tilAvd, v.nr) > 0 && retur(v, tilAvd)).length : 0;
-                if (ret) deler.push(`${ret} kom nylig fra ${tilAvd} og har mer igjen å gjøre i ${fraAvd}`);
-                tekst += ` ${fraAvd} har ${iAvd.length} værer${deler.length ? ": " + deler.join(", ") : ""}.`;
-                const fulle = MEDLEMMER.filter(m => m.avd === tilAvd && !kanTa(m)).map(m => m.navn);
-                if (fulle.length) tekst += ` ${fulle.join(" og ")} har nådd «Ende med» og tar ikke imot flere.`;
-            } else if (n > onsket) tekst += " Flere enn ønsket på grunn av andre forutsetninger.";
-            K.push({ ok: n >= onsket || auto, tekst });   // automatisk retning: kontrollen nedenfor sjekker fordelingen
-        };
-        // Er væren flyttet mellom avdelingene? (false = flyttet innad)
-        const flyttMap = new Map(alleFlytt().map(x => [x.nr, x]));
-        const kryssEn = v => { const x = flyttMap.get(v.nr); return x ? x.fra.avd !== x.til.avd : null; };
-        sjekk("Nordre", "Søndre", b.onsketSor, "Nordre → Søndre");
-        sjekk("Søndre", "Nordre", b.onsketNord, "Søndre → Nordre");
-        if (byttAntall.tilSor === AUTO || byttAntall.tilNord === AUTO) {
-            const iNord = MEDLEMMER.filter(m => m.avd === "Nordre").reduce((s, m) => s + antallEtter(m), 0);
-            K.push({ ok: iNord === b.auto.malNord,
-                tekst: `Fordeling etter flyttingene, Nordre / Søndre: ${iNord} / ${b.auto.totalt - iNord} værer ` +
-                       `(automatisk mål: ${b.auto.malNord} / ${b.auto.malSor}).` +
-                       (iNord !== b.auto.malNord && minKryss.length
-                           ? ` ${minKryss.map(x => x.navn).join(" og ")} går over for at ${[...new Set(minKryss.map(x => x.til.navn))].join(" og ")} skal ha minst ${MIN_VAERER} værer med noe igjen å pare.`
-                           : "") });
+        const nSor = kryss("Nordre", "Søndre"), nNord = kryss("Søndre", "Nordre");
+        if (manSor !== AUTO) K.push({ ok: nSor === manSor, tekst: `Nordre → Søndre: ${nSor} foreslått (ønsket: ${manSor}).` +
+            (nSor < manSor ? " Ikke flere værer i Nordre kan flyttes (hviler, har prioritert ønske, eller «Ende med» er nådd)." : "") });
+        if (manNord !== AUTO) K.push({ ok: nNord === manNord, tekst: `Søndre → Nordre: ${nNord} foreslått (ønsket: ${manNord}).` +
+            (nNord < manNord ? " Ikke flere værer i Søndre kan flyttes (hviler, har prioritert ønske, eller «Ende med» er nådd)." : "") });
+        if (manSor === AUTO && manNord === AUTO) {
+            const nN = naaN - nSor + nNord;
+            K.push({ ok: Math.abs(nN - malN) <= 1,
+                tekst: `Fordeling etter flyttingene, Nordre / Søndre: ${nN} / ${totalt - nN} værer ` +
+                       `(mål ut fra søyer som mangler paring: ${malN} / ${totalt - malN}, ±1).` });
         }
     }
     return res;
@@ -1659,9 +1497,8 @@ function forutsetningerHtml(f) {
     const autoTekst = a && (byttAntall.tilSor === AUTO || byttAntall.tilNord === AUTO) ? `
         <p class="notat forklaring" style="margin-top:0"><b>Automatisk:</b> Ut fra hvor mange søyer som er igjen å pare, bør Nordre ha
             ca. ${a.malNord} og Søndre ca. ${a.malSor} av ${a.totalt} værer (nå ${a.forN} / ${a.forS}, hvilende værer telles med).
-            ${byttAntall.tilSor === AUTO && byttAntall.tilNord === AUTO
-                ? `${a.ferdigSor + a.ferdigNord ? `${a.ferdigSor} i Nordre og ${a.ferdigNord} i Søndre er ferdige i sin avdeling og har mer igjen å gjøre i den andre. ` : ""}`
-                : ""}Det gir ${bb.onsketSor} sørover og ${bb.onsketNord} nordover. Ingen flere flyttes mellom avdelingene enn det som trengs.</p>` : "";
+            ${a.klarSor} ${a.klarSor === 1 ? "vær" : "værer"} i Nordre og ${a.klarNord} i Søndre har gått sin runde og er klare til å gå over.
+            ${f.medBytte ? `Hovedflyttingen sender ${bb.tilSor.length} sørover og ${bb.tilNord.length} nordover.` : ""}</p>` : "";
 
     return `
     <div class="skjema">
@@ -1799,9 +1636,13 @@ function vekslForklaringer() {
 
 function visLogistikk() {
     visning = visLogistikk;
-    const status = byttStatus();
+    // Hovedflyttingen mellom nord og sør er én samlet kjøretur. Den foreslås når minst BYTTE_MIN værer skal over
+    // i én retning, eller når antallet i byttet er satt for hånd. Ellers foreslås bare flyttinger innad.
+    const fB = lagForslag(true);
+    const status = { trengs: harManueltBytte() || Math.max(fB.bytte.tilSor.length, fB.bytte.tilNord.length) >= BYTTE_MIN,
+                     sor: fB.bytte.tilSor.length, nord: fB.bytte.tilNord.length };
     const visBytte = status.trengs || visByttLikevel;
-    const f = lagForslag(visBytte);
+    const f = visBytte ? fB : lagForslag(false);
     sisteForslag = f;
 
     const kort = fs => fs.map(x => `
@@ -1849,13 +1690,15 @@ function visLogistikk() {
         de automatiske forslagene.
         <a href="#foringer" onclick="document.getElementById('foringer').scrollIntoView({behavior:'smooth'});return false">Legg inn et prioritert ønske ↓</a>
     </div>
-    <p class="notat forklaring">Rekkefølge for automatisk beregning: 1. evt. prioriterte ønsker (faste føringer), 2. evt. endringer i antall per medlem,
-        3. flytting innad i avdelingene, 4. bytte mellom avdelingene, og til slutt 5. flytting så alle ender med ønsket antall.
-        De som har flest søyer igjen å pare får flest værer, og helst værer de ikke har brukt før.
-        Alle skal ha minst ${MIN_VAERER} værer med noe igjen å pare. Værer med ${FAA_PARRINGER} eller færre parringer der de står,
-        foreslås bare flyttet når det trengs av andre grunner. En vær som nylig kom fra den andre avdelingen,
-        sendes ikke tilbake før den har gått sin runde der den står. Mellom nord og sør flyttes helst værer som
-        har parringer hos flere i avdelingen de står i, aller helst hos alle. Stjerneværene (<span class="stjerne">★</span>) fordeles
+    <p class="notat forklaring">Alle værene planlegges samlet: appen finner den plasseringen der værene samlet har mest igjen å gjøre,
+        helst hos medlemmer som ikke har brukt dem før, med færrest mulig flyttinger. Prioriterte ønsker, «Sende fra seg», «Ende med» og
+        antall i byttet satt for hånd går foran.
+        Innad i avdelingene foreslås en vær flyttet når den er ferdig der den står. Mellom nord og sør er det én samlet kjøretur
+        (hovedflyttingen). Der flyttes værer som har gått sin runde (parringer hos minst 2 i avdelingen de står i)
+        og har nådd minst ${Math.round(MODEN_BYTTE * 100)} % av kvoten der de står. En vær som nylig kom fra den andre avdelingen, sendes ikke tilbake.
+        De som har flest søyer igjen å pare, får flest værer, og alle skal ha minst ${MIN_VAERER}.
+        Værer med ${FAA_PARRINGER} eller færre parringer der de står, foreslås bare flyttet når det trengs.
+        Stjerneværene (<span class="stjerne">★</span>) fordeles
         så jevnt som mulig, slik at det er minst én i hver avdeling. Værer med 💤 Hvile foreslås ikke flyttet.
         Døde værer (<span class="dodnavn">▲</span>) flyttes aldri og telles ikke med.
         De automatiske forslagene bygger på hvem som står som «Hos» i appdata.csv.</p>
@@ -1866,8 +1709,8 @@ function visLogistikk() {
     ${seksjon("Innad i Nordre", innad("Nordre"))}
 
     <h3 class="avsnitt">Fraktes mellom sør og nord${harMellom ? ` (${tilSor.length} sørover, ${tilNord.length} nordover)` : ""}</h3>
-    <p class="notat forklaring">Bytte trengs når minst ${BYTTE_VAERER} værer er ferdige hos minst ${BYTTE_MEDLEMMER} av ${MEDLEMMER.length} medlemmer.
-        Nå: ${status.ferdige} av ${status.totalt} værer.
+    <p class="notat forklaring">Hovedflyttingen er én samlet kjøretur. Den foreslås når minst ${BYTTE_MIN} værer skal over i én retning.
+        Nå: ${status.sor} sørover og ${status.nord} nordover.
         <span class="stjerne">★</span> Stjerneværer, Nordre / Søndre: nå ${st.foer[0]} / ${st.foer[1]},
         etter flyttingene ${st.etter[0]} / ${st.etter[1]}.</p>
     ${byttedel}
