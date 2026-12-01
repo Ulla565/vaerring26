@@ -157,7 +157,7 @@ body:not(.forklaringer) .forklaring{display:none}
 
 <script>
 // Versjon av appen. Endres hver gang index.html endres, så det er lett å se om telefonen viser siste utgave.
-const APP_VERSJON = "29.11.2026 kl. 20.45";
+const APP_VERSJON = "01.12.2026 kl. 16.45";
 document.getElementById("versjon").textContent = "Versjon " + APP_VERSJON;
 
 // Medlemmene er hardkodet. id = produsentens kåringsnummer i Sauekontrollen.
@@ -385,11 +385,15 @@ function sjekkMotImport() {
     return adv;
 }
 
+// Ingen vær regnes som ferdig hos et medlem før den har minst så mange parringer der
+const MIN_KVOTE = 5;
+
 // ---------- Kvote og «ferdig» ----------
 // Hver vær skal brukes like mye i hver besetning i forhold til antall avlssøyer:
 // kvote = (avlssøyer minus søyer paret med værer utenfor prøveværene minus søyer paret med døde værer)
 //         / antall levende prøvevær, avrundet
 // (48 søyer / 16 værer = 3 parringer). Kvoten er et veiledende tak, ikke en hard grense.
+// Kvoten er likevel aldri lavere enn MIN_KVOTE.
 // «Utenfor prøveværene» er alt som ikke er prøvevær: andre værer, seminelite, granska vær osv.
 // Det regnes ut som «Sum alle værer» minus «Sum Prøvevær».
 // Dør en vær, trekkes parringene den rakk å gjøre hos medlemmet fra, og resten deles på de levende værene.
@@ -403,7 +407,7 @@ function kvote(m) {
     const n = (alle.length - dode.length) || 1;
     const x = imp.medlem[m.id];
     const dodeParringer = dode.reduce((s, nr) => s + imp.vaerer[nr].perProdusent[m.id], 0);
-    return Math.round(Math.max(0, x.soyer - utenforProve(x) - dodeParringer) / n);
+    return Math.max(MIN_KVOTE, Math.round(Math.max(0, x.soyer - utenforProve(x) - dodeParringer) / n));
 }
 const utfort = (m, nr) => imp.vaerer[nr] ? imp.vaerer[nr].perProdusent[m.id] : 0;
 const igjenHos = (m, nr) => erDodNr(nr) ? 0 : Math.max(0, kvote(m) - utfort(m, nr));
@@ -509,7 +513,7 @@ function visVaer(karingsnr, avd) {
         <p><b>Netto paringer:</b> ${info.netto}</p>
         <p class="notat">${dod
             ? "Parringer hos hvert medlem."
-            : "Parringer hos hvert medlem, av kvoten (avlssøyer minus søyer paret med andre værer, semin og døde værer, ÷ antall levende værer)."}</p>
+            : `Parringer hos hvert medlem, av kvoten (avlssøyer minus søyer paret med andre værer, semin og døde værer, ÷ antall levende værer, men minst ${MIN_KVOTE}).`}</p>
         <table>${rader}</table>`
         : `<p style="color:red">Fant ikke denne væren i import.csv.</p>`}
     </div>`;
@@ -518,7 +522,7 @@ function visVaer(karingsnr, avd) {
 // Totaloversikt: de 16 prøveværene, sortert med flest paringer øverst. Døde værer står nederst.
 function visTotal() {
     visning = visTotal;
-    const MAL = 25;
+    const MAL = 36;
 
     const rader = Object.entries(imp.vaerer).map(([nr, v]) => {
         const a = vaerData.find(x => x["Kåringsnr"] === nr);
@@ -1858,6 +1862,7 @@ function visLogistikk() {
         har parringer hos flere i avdelingen de står i, aller helst hos alle. Stjerneværene (<span class="stjerne">★</span>) fordeles
         så jevnt som mulig, slik at det er minst én i hver avdeling. Værer med 💤 Hvile foreslås ikke flyttet.
         Døde værer (<span class="dodnavn">▲</span>) flyttes aldri og telles ikke med.
+        En vær regnes ikke som ferdig hos et medlem før den har minst ${MIN_KVOTE} parringer der.
         De automatiske forslagene bygger på hvem som står som «Hos» i appdata.csv.</p>
     ${forutsetningerHtml(f)}
     ${f.foringsfeil.map(a => `<div class="feil">${esc(a)}</div>`).join("")}
