@@ -157,7 +157,7 @@ body:not(.forklaringer) .forklaring{display:none}
 
 <script>
 // Versjon av appen. Endres hver gang index.html endres, så det er lett å se om telefonen viser siste utgave.
-const APP_VERSJON = "01.12.2026 kl. 16.45";
+const APP_VERSJON = "01.12.2026 kl. 16.50";
 document.getElementById("versjon").textContent = "Versjon " + APP_VERSJON;
 
 // Medlemmene er hardkodet. id = produsentens kåringsnummer i Sauekontrollen.
@@ -519,7 +519,7 @@ function visVaer(karingsnr, avd) {
     </div>`;
 }
 
-// Totaloversikt: de 16 prøveværene, sortert med flest paringer øverst. Døde værer står nederst.
+// Totaloversikt: de 16 prøveværene, sortert med færrest paringer øverst. Døde værer står nederst.
 function visTotal() {
     visning = visTotal;
     const MAL = 36;
@@ -534,7 +534,7 @@ function visTotal() {
             kjent: !!a,
             dod: erDod(a)
         };
-    }).sort((x, y) => Number(x.dod) - Number(y.dod) || y.netto - x.netto || x.navn.localeCompare(y.navn, "no"));
+    }).sort((x, y) => Number(x.dod) - Number(y.dod) || x.netto - y.netto || x.navn.localeCompare(y.navn, "no"));
 
     const levende = rader.filter(r => !r.dod);
     const total = rader.reduce((s, r) => s + r.netto, 0);
