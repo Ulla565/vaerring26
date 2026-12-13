@@ -27,6 +27,8 @@ h1{text-align:center}
 .knapp{display:block;padding:20px;background:white;margin:20px 0;border-radius:10px;text-align:center;font-size:24px;font-weight:bold;cursor:pointer}
 .medlem{background:white;padding:15px;margin-bottom:15px;border-radius:10px}
 .medlem h2{margin:0 0 8px}
+.medlemlenke{cursor:pointer}
+.medlemlenke .se{font-size:14px;font-weight:normal;color:blue;margin-left:6px;white-space:nowrap}
 .stat{color:#555;font-size:15px;margin:2px 0}
 .vaer{display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid #ddd;cursor:pointer}
 .tilbake{cursor:pointer;color:blue;margin-bottom:20px;font-weight:bold}
@@ -85,6 +87,8 @@ select{font-size:16px;padding:4px}
 table{border-collapse:collapse;width:100%}
 td{padding:6px 4px;border-bottom:1px solid #eee}
 td:last-child{text-align:right;font-weight:bold}
+tr.klikk{cursor:pointer}
+tr.sumrad td{border-top:2px solid #ccc;font-weight:bold}
 .foring{border:1px solid #e3e3e3;border-radius:8px;padding:8px 10px;margin:6px 0 10px;background:#fafafa}
 .foringtopp{display:flex;justify-content:space-between;font-size:14px;margin-bottom:2px}
 .slett{cursor:pointer;color:#c62828;font-size:13px;white-space:nowrap}
@@ -132,7 +136,7 @@ td:last-child{text-align:right;font-weight:bold}
 body:not(.forklaringer) .forklaring{display:none}
 .tittelrad{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .forklaringknapp{cursor:pointer;color:#555;font-size:14px;border:1px solid #ccc;border-radius:14px;padding:4px 10px;background:white;white-space:nowrap}
-.kaarnr{color:#666;font-size:13px;white-space:nowrap}
+.kaarnr{color:#666;font-size:13px;white-space:nowrap;font-weight:normal;font-style:normal}
 .huske li.gruppe{cursor:default;font-size:12px;font-weight:bold;color:#6b5f00;text-transform:uppercase;padding-top:8px}
 </style>
 </head>
@@ -157,7 +161,7 @@ body:not(.forklaringer) .forklaring{display:none}
 
 <script>
 // Versjon av appen. Endres hver gang index.html endres, så det er lett å se om telefonen viser siste utgave.
-const APP_VERSJON = "01.12.2026 kl. 16.50";
+const APP_VERSJON = "13.12.2026 kl. 14.15";
 document.getElementById("versjon").textContent = "Versjon " + APP_VERSJON;
 
 // Medlemmene er hardkodet. id = produsentens kåringsnummer i Sauekontrollen.
@@ -178,6 +182,10 @@ const KALKULATOR_URL = "https://ulla565.github.io/seminkalkulator/";
 const STJERNER = ["202613378", "202613405", "202613410"];   // NESTHUN GRIMMEN, GRØNVOLD STYGGEN, GRØNVOLD BOSS
 const erStjerne = nr => STJERNER.includes(nr);
 const stjerne = nr => erStjerne(nr) ? '<span class="stjerne">★</span> ' : "";
+
+// Kåringsnummer: de tre siste sifrene vises ved siden av værens navn i alle visninger
+const nr3 = nr => String(nr ?? "").slice(-3);
+const nrTag = nr => ` <span class="kaarnr">${esc(nr3(nr))}</span>`;
 
 // ---------- Obs-merke (væren trenger hvile, eller er død) ----------
 // Kilde: kolonnen «Obs» i appdata.csv.
@@ -364,7 +372,7 @@ function klargjorVaerData(rader) {
         const m = MEDLEMMER.find(m => nn(m.navn) === nn(v["Hos"]));
         if (m) v["Hos"] = m.navn;
         else if (!erDod(v)) ukjent.push(   // en død vær trenger ikke «Hos»
-`${v["Vær"] || v["Kåringsnr"]} («${v["Hos"] || "tom"}»)`);
+`${v["Vær"] || v["Kåringsnr"]} ${nr3(v["Kåringsnr"])} («${v["Hos"] || "tom"}»)`);
 
         if (sett.has(v["Kåringsnr"])) dubletter.push(v["Kåringsnr"]);
         sett.add(v["Kåringsnr"]);
@@ -415,6 +423,16 @@ const erFerdig = (m, nr) => igjenHos(m, nr) === 0;
 const holder = v => MEDLEMMER.find(m => m.navn === v["Hos"]);
 
 // ---------- Visning ----------
+// Hvor «← Tilbake» skal gå. «medlem:<plass i MEDLEMMER>» går tilbake til medlemsoversikten.
+function tilbakeKlikk(fra) {
+    fra = String(fra ?? "");
+    if (fra === "total") return "visTotal()";
+    if (fra === "logistikk") return "visLogistikk()";
+    if (fra.startsWith("medlem:")) return `visMedlem(${parseInt(fra.slice(7), 10) || 0})`;
+    if (AVDELINGER.includes(fra)) return `visAvdeling('${fra}')`;
+    return "visForside()";
+}
+
 function visForside() {
     visning = visForside;
     const iAvd = avd => vaerData.filter(v => MEDLEMMER.some(m => m.avd === avd && m.navn === v["Hos"]));
@@ -452,9 +470,10 @@ function visAvdeling(avd) {
 
     MEDLEMMER.filter(m => m.avd === avd).forEach(m => {
         const s = imp ? imp.medlem[m.id] : null;
+        const idx = MEDLEMMER.indexOf(m);
         html += `
         <div class="medlem">
-            <h2>${esc(m.navn)}</h2>
+            <h2 ${imp ? `class="medlemlenke" onclick="visMedlem(${idx}, '${avd}')"` : ""}>${esc(m.navn)}${imp ? '<span class="se">Alle værer ›</span>' : ""}</h2>
             <p class="stat"><b>Gjenstår:</b> ${s ? s.mangler : "-"} søyer
                (av ${s ? s.soyer : "-"} avlssøyer)</p>
             <p class="stat"><b>Netto paringer:</b> ${s ? s.netto : "-"}
@@ -467,7 +486,7 @@ function visAvdeling(avd) {
             const dod = erDod(v);
             html += `
             <div class="vaer" onclick="visVaer('${esc(v["Kåringsnr"])}', '${avd}')">
-                <span>${stjerne(v["Kåringsnr"])}${navnHtml(v)}
+                <span>${stjerne(v["Kåringsnr"])}${navnHtml(v)}${nrTag(v["Kåringsnr"])}
                     ${info && !dod && erFerdig(m, v["Kåringsnr"]) ? '<span class="ferdig">Ferdig</span>' : ""}${obsMerke(v)}
                     ${info && !dod ? `<small style="display:block;color:#666">Hos ${esc(m.navn)}: ${utfort(m, v["Kåringsnr"])} / ${kvote(m)}</small>` : ""}</span>
                 <span style="text-align:right"><strong>${info ? info.netto : "-"}</strong>${info ? '<small style="display:block;color:#777">totalt</small>' : ""}</span>
@@ -479,6 +498,57 @@ function visAvdeling(avd) {
     if (harBeskjeder()) html += `<div class="lapper" id="lapper"></div><div id="nyBeskjed">${beskjedKnapp()}</div>`;
     document.getElementById("app").innerHTML = html;
     tegnLapper();
+}
+
+// Oversikt for ett medlem: antall parringer medlemmet har på hver eneste prøvevær.
+// Sortert med flest parringer øverst. Døde værer står nederst.
+let medlemTilbake = null;   // hvor «← Tilbake» på medlemssiden går
+function visMedlem(idx, tilbake) {
+    const m = MEDLEMMER[idx];
+    if (!m || !imp) { visForside(); return; }
+    if (tilbake !== undefined) medlemTilbake = tilbake;
+    visning = () => visMedlem(idx);
+
+    const s = imp.medlem[m.id], k = kvote(m);
+    const rader = Object.entries(imp.vaerer).map(([nr, v]) => {
+        const a = vaerData.find(x => x["Kåringsnr"] === nr);
+        return {
+            nr, a,
+            navn: a ? a["Vær"] : v.navn,
+            n: v.perProdusent[m.id],
+            dod: erDod(a),
+            her: !!a && a["Hos"] === m.navn
+        };
+    }).sort((x, y) => Number(x.dod) - Number(y.dod) || y.n - x.n || x.navn.localeCompare(y.navn, "no"));
+
+    const levende = rader.filter(r => !r.dod);
+    const sum = rader.reduce((t, r) => t + r.n, 0);
+    const ferdige = levende.filter(r => r.n >= k).length;
+    const ubrukt = levende.filter(r => r.n === 0).length;
+
+    const tabell = rader.map(r => `
+        <tr ${r.a ? `class="klikk" onclick="visVaer('${esc(r.nr)}', 'medlem:${idx}')"` : ""}>
+            <td>${stjerne(r.nr)}${r.dod ? `<span class="dodnavn">${esc(r.navn)}</span>` : esc(r.navn)}${nrTag(r.nr)}${obsMerkeNr(r.nr)}
+                ${r.her ? ' <small style="color:#777">(står her)</small>' : ""}
+                ${!r.dod && r.a && !r.her && r.a["Hos"] ? `<small style="display:block;color:#888">Står hos ${esc(r.a["Hos"])}</small>` : ""}</td>
+            <td>${r.dod ? r.n : `${r.n >= k ? '<span class="ferdig">Ferdig</span>' : ""}${r.n} / ${k}`}</td>
+        </tr>`).join("");
+
+    document.getElementById("app").innerHTML = `
+    <div class="tilbake" onclick="${tilbakeKlikk(medlemTilbake)}">← Tilbake</div>
+    <div class="info">
+        <h2>${esc(m.navn)} <span class="kaarnr">${esc(m.avd)} avd.</span></h2>
+        <p class="stat"><b>Gjenstår:</b> ${s.mangler} søyer (av ${s.soyer} avlssøyer)</p>
+        <p class="stat"><b>Netto paringer:</b> ${s.netto}
+            ${utenforProve(s) ? `(hvorav ${utenforProve(s)} på værer utenfor prøveværene)` : ""}</p>
+        <p class="stat"><b>Kvote per vær:</b> ${k} · ferdig med ${ferdige} av ${levende.length} værer${ubrukt ? ` · ${ubrukt} ikke brukt ennå` : ""}</p>
+        <hr>
+        <p class="notat">Parringer på hver prøvevær hos ${esc(m.navn)}, av kvoten. Trykk på en vær for å se den hos alle medlemmene.</p>
+        <table>
+            ${tabell}
+            <tr class="sumrad"><td>Sum prøvevær</td><td>${sum}</td></tr>
+        </table>
+    </div>`;
 }
 
 function visVaer(karingsnr, avd) {
@@ -498,9 +568,9 @@ function visVaer(karingsnr, avd) {
         : "";
 
     document.getElementById("app").innerHTML = `
-    <div class="tilbake" onclick="${avd === "total" ? "visTotal()" : avd === "logistikk" ? "visLogistikk()" : `visAvdeling('${avd}')`}">← Tilbake</div>
+    <div class="tilbake" onclick="${tilbakeKlikk(avd)}">← Tilbake</div>
     <div class="info">
-        <h2>${stjerne(vaer["Kåringsnr"])}${navnHtml(vaer)}${obsMerke(vaer)}</h2>
+        <h2>${stjerne(vaer["Kåringsnr"])}${navnHtml(vaer)}${nrTag(vaer["Kåringsnr"])}${obsMerke(vaer)}</h2>
         <p><b>Kåringsnr:</b> ${esc(vaer["Kåringsnr"])}</p>
         ${holder(vaer) ? `<p><b>Hos:</b> ${esc(vaer["Hos"])}</p>` : dod ? "" : `<p><b>Hos:</b> –</p>`}
         ${dod ? `<div class="dodboks"><b>▲ Død.</b> ${esc(dodTillegg(vaer))}
@@ -554,7 +624,7 @@ function visTotal() {
     ${rader.map(r => `
     <div class="sr" ${r.kjent ? `onclick="visVaer('${esc(r.nr)}', 'total')"` : ""}>
         <div class="sl">
-            <span>${stjerne(r.nr)}${r.dod ? `<span class="dodnavn">${esc(r.navn)}</span>` : esc(r.navn)} ${r.hos ? `<small>${esc(r.hos)}</small>` : ""}${obsMerkeNr(r.nr)}</span>
+            <span>${stjerne(r.nr)}${r.dod ? `<span class="dodnavn">${esc(r.navn)}</span>` : esc(r.navn)}${nrTag(r.nr)} ${r.hos ? `<small>${esc(r.hos)}</small>` : ""}${obsMerkeNr(r.nr)}</span>
             <b>${r.dod ? r.netto : `${r.netto} / ${MAL}`}</b>
         </div>
         <div class="spor">
@@ -763,10 +833,6 @@ async function installer() {
 // Forslaget kan låses som en gul huskelapp nederst på Logistikk-siden (felles for alle, lagres i Google-regnearket).
 const MAKS_BYTTE = 12;          // høyeste antall som kan velges per retning
 const MAKS_FORINGER = 10;       // antall faste føringer
-
-// Kåringsnummer i logistikkvisningene: de tre siste sifrene holder for å skille værene
-const nr3 = nr => String(nr ?? "").slice(-3);
-const nrTag = nr => ` <span class="kaarnr">${esc(nr3(nr))}</span>`;
 const MAKS_MAL = 12;           // høyeste «skal ende med» som kan velges
 const BYTTE_MEDLEMMER = 4;     // «ferdig hos de fleste medlemmene»: minst 4 av 6
 const BYTTE_VAERER = 4;        // «flere av værene»: minst 4 værer
@@ -1034,7 +1100,7 @@ function lagForslag(medBytte) {
         if (!f.nr || !f.til) return;   // ikke ferdig utfylt ennå
         if (erDodNr(f.nr)) {
             const d = vaerData.find(x => x["Kåringsnr"] === f.nr);
-            res.foringsfeil.push(`Ønske ${i + 1}: ${d ? d["Vær"] : f.nr} er død og flyttes ikke. Ønsket kan slettes.`);
+            res.foringsfeil.push(`Ønske ${i + 1}: ${d ? d["Vær"] + " " + nr3(f.nr) : f.nr} er død og flyttes ikke. Ønsket kan slettes.`);
             return;
         }
         const v = vaerer.find(x => x.nr === f.nr);
@@ -1042,9 +1108,9 @@ function lagForslag(medBytte) {
         const til = medlemNavn(f.til);
         if (!v) { res.foringsfeil.push(`Ønske ${i + 1}: Fant ikke væren ${f.nr}.`); return; }
         if (til && v.fra.id === til.id) { res.utforte++; return; }   // står allerede der den skal (utført)
-        if (brukt.has(v.nr)) { res.foringsfeil.push(`Ønske ${i + 1}: ${v.navn} har et prioritert ønske fra før. Bare det første brukes.`); return; }
+        if (brukt.has(v.nr)) { res.foringsfeil.push(`Ønske ${i + 1}: ${v.navn} ${nr3(v.nr)} har et prioritert ønske fra før. Bare det første brukes.`); return; }
         if (!til || !fra) { res.foringsfeil.push(`Ønske ${i + 1}: Ukjent medlem.`); return; }
-        if (fra.id === til.id) { res.foringsfeil.push(`Ønske ${i + 1}: ${v.navn} har samme medlem som fra og til.`); return; }
+        if (fra.id === til.id) { res.foringsfeil.push(`Ønske ${i + 1}: ${v.navn} ${nr3(v.nr)} har samme medlem som fra og til.`); return; }
         v.fra = fra;
         brukt.add(v.nr);
         gyldige.push({ v, til });
@@ -1424,7 +1490,7 @@ function lagForslag(medBytte) {
                 tekst: `Fordeling etter flyttingene, Nordre / Søndre: ${iNord} / ${b.auto.totalt - iNord} værer ` +
                        `(automatisk mål: ${b.auto.malNord} / ${b.auto.malSor}).` +
                        (iNord !== b.auto.malNord && minKryss.length
-                           ? ` ${minKryss.map(x => x.navn).join(" og ")} går over for at ${[...new Set(minKryss.map(x => x.til.navn))].join(" og ")} skal ha minst ${MIN_VAERER} værer med noe igjen å pare.`
+                           ? ` ${minKryss.map(x => x.navn + " " + nr3(x.nr)).join(" og ")} går over for at ${[...new Set(minKryss.map(x => x.til.navn))].join(" og ")} skal ha minst ${MIN_VAERER} værer med noe igjen å pare.`
                            : "") });
         }
     }
