@@ -174,7 +174,7 @@ h4.julavd{margin:14px 0 6px;font-size:13px;text-transform:uppercase;color:#7f1d1
 
 <script>
 // Versjon av appen. Endres hver gang index.html endres, så det er lett å se om telefonen viser siste utgave.
-const APP_VERSJON = "17.12.2026 kl. 09.00";
+const APP_VERSJON = "17.12.2026 kl. 09.15";
 document.getElementById("versjon").textContent = "Versjon " + APP_VERSJON;
 
 // Medlemmene er hardkodet. id = produsentens kåringsnummer i Sauekontrollen.
@@ -206,6 +206,7 @@ const nrTag = nr => ` <span class="kaarnr">${esc(nr3(nr))}</span>`;
 // ---------- Obs-merke (væren trenger hvile, eller er død) ----------
 // Kilde: kolonnen «Obs» i appdata.csv.
 //  - Begynner feltet med «Død» (også «dod» eller «daud», store eller små bokstaver), er væren død.
+//    Begynner det med «Steril», er væren steril. Den håndteres helt likt som en død vær, men merkes «Steril».
 //    Merket går aldri bort av seg selv. Resten av teksten (dato, årsak) vises på værsiden.
 //  - Dato (f.eks. 19.11.2026): hvile-merket vises til og med dagen før OBS_DAGER dager er gått, og forsvinner så av seg selv.
 //  - Annen tekst (f.eks. «Halt»): hvile-merket vises så lenge det står noe i feltet. Tøm feltet for å fjerne merket.
@@ -244,16 +245,19 @@ function tolkObs(tekst, idag) {
 }
 
 // Død vær
-const DOD_MONSTER = /^(død|dod|daud)/i;
+const DOD_MONSTER = /^(død|dod|daud|steril)/i;
+const erSteril = v => !!v && /^steril/i.test(rens(v["Obs"]));
+const dodOrd = v => erSteril(v) ? "steril" : "død";
+const dodOrdNr = nr => dodOrd(vaerData.find(x => x["Kåringsnr"] === nr));
+const stor = s => s.charAt(0).toUpperCase() + s.slice(1);
 const erDod = v => !!v && DOD_MONSTER.test(rens(v["Obs"]));
 const erDodNr = nr => erDod(vaerData.find(x => x["Kåringsnr"] === nr));
 const dodTillegg = v => rens(v["Obs"]).replace(DOD_MONSTER, "").replace(/^[\s.,:;–-]+/, "");
-const DOD_MERKE = '<span class="dod">▲ Død</span>';
 const navnHtml = v => erDod(v) ? `<span class="dodnavn">${esc(v["Vær"])}</span>` : esc(v["Vær"]);
 
 const obsFor = v => v ? tolkObs(v["Obs"]) : null;
 const obsAktiv = v => { if (erDod(v)) return false; const o = obsFor(v); return !!(o && o.aktiv); };
-const obsMerke = v => erDod(v) ? DOD_MERKE : obsAktiv(v) ? '<span class="obs">💤 Hvile</span>' : "";
+const obsMerke = v => erDod(v) ? `<span class="dod">▲ ${stor(dodOrd(v))}</span>` : obsAktiv(v) ? '<span class="obs">💤 Hvile</span>' : "";
 const obsMerkeNr = nr => obsMerke(vaerData.find(x => x["Kåringsnr"] === nr));
 
 let vaerData = [];
@@ -479,7 +483,7 @@ function visForside() {
     const tillegg = avd => {
         const deler = [];
         if (hviler(avd)) deler.push(`hvorav ${hviler(avd)} hviler`);
-        if (dode(avd)) deler.push(`${dode(avd)} ${dode(avd) === 1 ? "død" : "døde"} i tillegg`);
+        if (dode(avd)) deler.push(`${dode(avd)} ute av bruk (død/steril) i tillegg`);
         return deler.length ? `<span class="hvilesum">(${deler.join(", ")})</span>` : "";
     };
 
@@ -610,7 +614,7 @@ function visVaer(karingsnr, avd) {
         <h2>${stjerne(vaer["Kåringsnr"])}${navnHtml(vaer)}${nrTag(vaer["Kåringsnr"])}${obsMerke(vaer)}</h2>
         <p><b>Kåringsnr:</b> ${esc(vaer["Kåringsnr"])}</p>
         ${holder(vaer) ? `<p><b>Hos:</b> ${esc(vaer["Hos"])}</p>` : dod ? "" : `<p><b>Hos:</b> –</p>`}
-        ${dod ? `<div class="dodboks"><b>▲ Død.</b> ${esc(dodTillegg(vaer))}
+        ${dod ? `<div class="dodboks"><b>▲ ${stor(dodOrd(vaer))}.</b> ${esc(dodTillegg(vaer))}
             Væren foreslås ikke flyttet, og parringene den rakk å gjøre trekkes fra før kvoten deles på de levende værene.</div>` : ""}
         ${obsAktiv(vaer) ? (() => { const o = obsFor(vaer); return `<div class="feil"><b>Trenger hvile.</b> ${
             o.dato ? `Obs satt ${esc(o.dato)}. Merket forsvinner etter ${esc(o.til.toLocaleDateString("nb-NO", { day: "numeric", month: "long", timeZone: "UTC" }))}.`
@@ -1058,7 +1062,7 @@ async function sendForing() {
     const nr = verdi("fNr"), fra = verdi("fFra"), til = verdi("fTil"), navn = verdi("fNavn"), kode = verdi("fKode");
     const feil = document.getElementById("fFeil"), knapp = document.getElementById("fSend");
     if (!nr) { feil.textContent = "Velg en vær."; return; }
-    if (erDodNr(nr)) { feil.textContent = "Denne væren er død og kan ikke flyttes."; return; }
+    if (erDodNr(nr)) { feil.textContent = `Denne væren er ${dodOrdNr(nr)} og kan ikke flyttes.`; return; }
     if (!fra || !til) { feil.textContent = "Velg hvem væren skal fra og til."; return; }
     if (fra === til) { feil.textContent = "Fra og til kan ikke være samme medlem."; return; }
     if (foringer.some(f => f.nr === nr)) { feil.textContent = "Denne væren har allerede et prioritert ønske. Slett det først."; return; }
@@ -1147,7 +1151,7 @@ function lagForslag(medBytte) {
         if (!f.nr || !f.til) return;   // ikke ferdig utfylt ennå
         if (erDodNr(f.nr)) {
             const d = vaerData.find(x => x["Kåringsnr"] === f.nr);
-            res.foringsfeil.push(`Ønske ${i + 1}: ${d ? d["Vær"] + " " + nr3(f.nr) : f.nr} er død og flyttes ikke. Ønsket kan slettes.`);
+            res.foringsfeil.push(`Ønske ${i + 1}: ${d ? d["Vær"] + " " + nr3(f.nr) : f.nr} er ${dodOrdNr(f.nr)} og flyttes ikke. Ønsket kan slettes.`);
             return;
         }
         const v = vaerer.find(x => x.nr === f.nr);
@@ -1717,7 +1721,7 @@ function tegnLaaste() {
         const linjer = l.linjer.map(x => {
             const ny = x.gruppe !== gruppe ? `<li class="gruppe">${esc(x.gruppe)}</li>` : "";
             gruppe = x.gruppe;
-            if (erDodNr(x.nr)) return `${ny}<li class="dodlinje">▲ ${esc(x.navn)}${nrTag(x.nr)}: død – flyttes ikke</li>`;
+            if (erDodNr(x.nr)) return `${ny}<li class="dodlinje">▲ ${esc(x.navn)}${nrTag(x.nr)}: ${dodOrdNr(x.nr)} – flyttes ikke</li>`;
             const g = erGjort(x);
             return `${ny}<li class="${g ? "gjort" : ""}" onclick="vekslGjort('${esc(l.id)}', '${esc(x.nr)}')">
                 ${g ? "☑" : "☐"} ${stjerne(x.nr)}${esc(x.navn)}${nrTag(x.nr)}: ${esc(x.fra)} → ${esc(x.til)}</li>`;
@@ -1766,7 +1770,7 @@ function foringerHtml() {
                 <span class="slett" onclick="slettForing('${esc(fo.id)}')">✕ Slett</span></div>
             <div class="rute">${esc(fo.fra)} <span class="pil">→</span> ${esc(fo.til)}
                 ${utfort ? '<span class="ferdig">✓ Utført</span>' : ""}</div>
-            <small>Lagt inn av ${esc(fo.navn)}, ${esc(lappTid(fo.tid))}${erDod(v) ? ". Væren er død, og ønsket kan slettes." : utfort ? ". Væren står der den skal, og ønsket kan slettes." : ""}</small>
+            <small>Lagt inn av ${esc(fo.navn)}, ${esc(lappTid(fo.tid))}${erDod(v) ? `. Væren er ${dodOrd(v)}, og ønsket kan slettes.` : utfort ? ". Væren står der den skal, og ønsket kan slettes." : ""}</small>
         </div>`;
     }).join("");
     return `${rader}<div id="nyForing">${foringKnapp()}</div>`;
@@ -1889,7 +1893,7 @@ function minOversiktHtml(f) {
     const levende = x => !erDodNr(x.nr);
     const apne = xs => xs.filter(x => levende(x) && !gjort(x)).length;
     const rad = (x, tekst) => !levende(x)
-        ? `<li class="dodlinje">▲ <b>${esc(x.navn)}</b>${nrTag(x.nr)} død – flyttes ikke</li>`
+        ? `<li class="dodlinje">▲ <b>${esc(x.navn)}</b>${nrTag(x.nr)} ${dodOrdNr(x.nr)} – flyttes ikke</li>`
         : `<li class="${gjort(x) ? "gjort" : ""}">${gjort(x) ? "✓ " : ""}${stjerne(x.nr)}<b>${esc(x.navn)}</b>${nrTag(x.nr)} ${tekst}</li>`;
     const del = (tittel, xs, tekst, tom) => `
         <div class="megdel"><span class="megtittel">${tittel}</span>
@@ -1991,7 +1995,7 @@ function visJul(f) {
     <div class="julhode">${sno}
         <div class="julikon">🎄</div>
         <h2>Sluttspurt før jul</h2>
-        <p>Nesten alle søyene er paret. Værene blir stående der de er, med mindre noen ønsker noe annet.</p>
+        <p>Nesten alle søyene er paret. Værene blir stående der de er, si i fra hvis du ønsker flytting.</p>
     </div>
     <div class="tall">
         <div><b>${igjen("Søndre")}</b>søyer igjen i Søndre</div>
@@ -2077,7 +2081,7 @@ function visLogistikk() {
         sendes ikke tilbake før den har gått sin runde der den står. Mellom nord og sør flyttes helst værer som
         har parringer hos flere i avdelingen de står i, aller helst hos alle. Stjerneværene (<span class="stjerne">★</span>) fordeles
         så jevnt som mulig, slik at det er minst én i hver avdeling. Værer med 💤 Hvile foreslås ikke flyttet.
-        Døde værer (<span class="dodnavn">▲</span>) flyttes aldri og telles ikke med.
+        Døde og sterile værer (<span class="dodnavn">▲</span>) flyttes aldri og telles ikke med.
         En vær regnes ikke som ferdig hos et medlem før den har minst ${MIN_KVOTE} parringer der.
         Et medlem er i sluttfase når under ${Math.round(SLUTTFASE_ANDEL * 100)} % av avlssøyene gjenstår: da flyttes værer bare hvis
         medlemmet ellers får færre enn ${MIN_VAERER}, og kvoten gjelder ikke lenger.
@@ -2100,7 +2104,7 @@ function visLogistikk() {
         ${f.hviler.length ? `Hviler og flyttes ikke: ${f.hviler.map(v => stjerne(v.nr) + esc(v.navn) + nrTag(v.nr)).join(", ")}.
             Legg inn et prioritert ønske hvis en av dem likevel skal flyttes.` : ""}
         ${f.ferdigOveralt.length ? `Ferdige hos alle: ${f.ferdigOveralt.map(v => stjerne(v.nr) + esc(v.navn) + nrTag(v.nr)).join(", ")}.` : ""}
-        ${f.dode.length ? `<span class="dodnavn">Døde: ${f.dode.map(v => esc(v["Vær"]) + " " + esc(nr3(v["Kåringsnr"]))).join(", ")}.</span>` : ""}
+        ${f.dode.length ? `<span class="dodnavn">Døde/sterile: ${f.dode.map(v => esc(v["Vær"]) + " " + esc(nr3(v["Kåringsnr"])) + (erSteril(v) ? " (steril)" : "")).join(", ")}.</span>` : ""}
     </p>
     <div id="laasOmraade">${harBeskjeder() ? laasKnapp() : ""}</div>
     <div class="lapper" id="laaste"></div>`;
