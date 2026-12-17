@@ -138,6 +138,19 @@ body:not(.forklaringer) .forklaring{display:none}
 .forklaringknapp{cursor:pointer;color:#555;font-size:14px;border:1px solid #ccc;border-radius:14px;padding:4px 10px;background:white;white-space:nowrap}
 .kaarnr{color:#666;font-size:13px;white-space:nowrap;font-weight:normal;font-style:normal}
 .huske li.gruppe{cursor:default;font-size:12px;font-weight:bold;color:#6b5f00;text-transform:uppercase;padding-top:8px}
+/* Sluttfase og juleside */
+.sluttinfo{background:#e8f5e9;border:1px solid #2e7d32;border-radius:10px;padding:10px 12px;margin:10px 0 14px;font-size:14px;line-height:1.45}
+.julhode{position:relative;overflow:hidden;background:linear-gradient(135deg,#7f1d1d,#c62828);color:#fff;border-radius:14px;padding:20px 16px 16px;margin:10px 0 16px;text-align:center;box-shadow:0 3px 10px rgba(0,0,0,.15)}
+.julhode h2{margin:4px 0 6px;font-size:26px;position:relative}
+.julhode p{margin:0;font-size:15px;line-height:1.45;position:relative}
+.julikon{font-size:40px;line-height:1;position:relative}
+.sno{position:absolute;top:-24px;color:rgba(255,255,255,.85);animation:sno linear infinite;pointer-events:none}
+@keyframes sno{to{transform:translateY(280px) rotate(200deg)}}
+@media (prefers-reduced-motion:reduce){.sno{display:none}}
+.julkort{background:#fff;border-radius:8px;padding:10px 12px;margin-bottom:8px;cursor:pointer;border-left:5px solid #2e7d32}
+.julkort .julmangler{display:block;color:#7f1d1d;margin-top:4px;font-size:13px}
+h3.julavsnitt{margin:24px 0 8px;color:#1b5e20}
+h4.julavd{margin:14px 0 6px;font-size:13px;text-transform:uppercase;color:#7f1d1d}
 </style>
 </head>
 <body>
@@ -161,7 +174,7 @@ body:not(.forklaringer) .forklaring{display:none}
 
 <script>
 // Versjon av appen. Endres hver gang index.html endres, så det er lett å se om telefonen viser siste utgave.
-const APP_VERSJON = "13.12.2026 kl. 14.15";
+const APP_VERSJON = "17.12.2026 kl. 09.00";
 document.getElementById("versjon").textContent = "Versjon " + APP_VERSJON;
 
 // Medlemmene er hardkodet. id = produsentens kåringsnummer i Sauekontrollen.
@@ -182,6 +195,9 @@ const KALKULATOR_URL = "https://ulla565.github.io/seminkalkulator/";
 const STJERNER = ["202613378", "202613405", "202613410"];   // NESTHUN GRIMMEN, GRØNVOLD STYGGEN, GRØNVOLD BOSS
 const erStjerne = nr => STJERNER.includes(nr);
 const stjerne = nr => erStjerne(nr) ? '<span class="stjerne">★</span> ' : "";
+
+// Mål for antall parringer per prøvevær (Totaloversikt og julesiden)
+const MAL_PARRINGER = 36;
 
 // Kåringsnummer: de tre siste sifrene vises ved siden av værens navn i alle visninger
 const nr3 = nr => String(nr ?? "").slice(-3);
@@ -422,6 +438,27 @@ const igjenHos = (m, nr) => erDodNr(nr) ? 0 : Math.max(0, kvote(m) - utfort(m, n
 const erFerdig = (m, nr) => igjenHos(m, nr) === 0;
 const holder = v => MEDLEMMER.find(m => m.navn === v["Hos"]);
 
+// ---------- Sluttfase ----------
+// Et medlem er i sluttfase når nesten alle søyene er paret:
+//   «Mangler paring» er høyst SLUTTFASE_ANDEL av avlssøyene, OG netto paringer er minst resten.
+// Det andre kravet hindrer at en tom eller manglende «Mangler paring»-rad tidlig i sesongen
+// (eller fjorårets fil før ny import) tolkes feil: ved sesongstart er netto paringer 0.
+// I sluttfase gjelder ikke kvoten lenger: værene blir stående, og en vær flyttes bare hvis medlemmet
+// ellers får færre enn MIN_VAERER (to værer gjør at søyer i omløp kan gå til en annen vær).
+// Er alle medlemmene i sluttfase, viser Logistikk julesiden i stedet.
+// For testing: legg til ?sluttfase=1 (tving sluttfase) eller ?sluttfase=0 (slå av) bak adressen.
+const SLUTTFASE_ANDEL = 0.10;
+const SLUTTFASE_TVING = (() => {
+    try { const p = new URLSearchParams(location.search).get("sluttfase"); return p === "1" ? true : p === "0" ? false : null; }
+    catch (e) { return null; }
+})();
+function erSluttfase(m) {
+    if (SLUTTFASE_TVING !== null) return SLUTTFASE_TVING;
+    const x = imp.medlem[m.id];
+    return x.soyer > 0 && x.mangler <= x.soyer * SLUTTFASE_ANDEL && x.netto >= x.soyer * (1 - SLUTTFASE_ANDEL);
+}
+const alleISluttfase = () => !!imp && MEDLEMMER.every(erSluttfase);
+
 // ---------- Visning ----------
 // Hvor «← Tilbake» skal gå. «medlem:<plass i MEDLEMMER>» går tilbake til medlemsoversikten.
 function tilbakeKlikk(fra) {
@@ -459,7 +496,7 @@ function visForside() {
     </div>`).join("")}
     ${imp ? `
     <div class="knapp" onclick="visTotal()">TOTALOVERSIKT</div>
-    <div class="knapp" onclick="visLogistikk()">LOGISTIKK</div>` : ""}
+    <div class="knapp" onclick="visLogistikk()">${alleISluttfase() ? "🎄 " : ""}LOGISTIKK</div>` : ""}
     <a class="snarvei" href="${KALKULATOR_URL}">Beregn tidspunkt for inseminering →</a>
     ${installKnapp()}`;
 }
@@ -592,7 +629,7 @@ function visVaer(karingsnr, avd) {
 // Totaloversikt: de 16 prøveværene, sortert med færrest paringer øverst. Døde værer står nederst.
 function visTotal() {
     visning = visTotal;
-    const MAL = 36;
+    const MAL = MAL_PARRINGER;
 
     const rader = Object.entries(imp.vaerer).map(([nr, v]) => {
         const a = vaerData.find(x => x["Kåringsnr"] === nr);
@@ -829,6 +866,8 @@ async function installer() {
 // Værer med aktivt hvile-merke (Obs i appdata.csv) flyttes ikke, med mindre de står i en fast føring.
 // De telles likevel med i antallet værer hvert medlem har.
 // Døde værer er helt utenfor beregningen: de flyttes aldri og telles ikke med i antallet.
+// Medlemmer i sluttfase (se «Sluttfase») verken sender eller får værer i trinn 1, og et medlem i sluttfase
+// beholder alltid minst MIN_VAERER værer. Er alle i sluttfase, foreslås ikke noe automatisk bytte.
 // Til slutt kontrolleres det om forutsetningene faktisk ble oppfylt.
 // Forslaget kan låses som en gul huskelapp nederst på Logistikk-siden (felles for alle, lagres i Google-regnearket).
 const MAKS_BYTTE = 12;          // høyeste antall som kan velges per retning
@@ -956,6 +995,9 @@ let visByttLikevel = false;
 let sisteForslag = null;
 // Er boksen «Antall værer per medlem» åpen? Lukket som standard.
 let visKrav = false;
+// Når alle er i sluttfase, vises julesiden. Denne viser likevel den fulle Logistikk-siden.
+let visFullLogistikk = false;
+function settFullLogistikk(v) { visFullLogistikk = v; visLogistikk(); window.scrollTo(0, 0); }
 
 function settBytt(retning, n) { endreUtkast(u => { u.bytte[retning] = n === AUTO ? AUTO : +n; }); }
 function settByttLikevel(v) { visByttLikevel = v; visLogistikk(); }
@@ -1060,7 +1102,7 @@ const medlemNavn = navn => MEDLEMMER.find(m => m.navn === navn);
 function byttStatus() {
     const nrs = Object.keys(imp.vaerer).filter(nr => !erDodNr(nr));
     const ferdige = nrs.filter(nr => MEDLEMMER.filter(m => erFerdig(m, nr)).length >= BYTTE_MEDLEMMER).length;
-    return { ferdige, totalt: nrs.length, trengs: ferdige >= BYTTE_VAERER };
+    return { ferdige, totalt: nrs.length, trengs: ferdige >= BYTTE_VAERER && !alleISluttfase() };
 }
 
 function kombinasjoner(liste, k) {
@@ -1084,13 +1126,18 @@ function lagForslag(medBytte) {
         .filter(v => imp.vaerer[v["Kåringsnr"]] && holder(v) && !erDod(v))
         .map(v => ({ nr: v["Kåringsnr"], navn: v["Vær"], fra: holder(v) }));
 
+    // Sluttfase per medlem (se «Sluttfase»)
+    const slutt = Object.fromEntries(MEDLEMMER.map(m => [m.id, erSluttfase(m)]));
+    const alleSlutt = MEDLEMMER.every(m => slutt[m.id]);
+
     const res = {
         faste: [], foringsfeil: [], utforte: 0, maaGi: [], ekstra: [],
         intern: { "Søndre": [], "Nordre": [] },
         bytte: { tilSor: [], tilNord: [], onsketSor: 0, onsketNord: 0, auto: null },
         stjerner: null, ferdigOveralt: [], utenForslag: 0, hviler: [],
         dode: vaerData.filter(v => imp.vaerer[v["Kåringsnr"]] && erDod(v)),
-        har: {}, etter: {}, kontroll: []
+        har: {}, etter: {}, kontroll: [],
+        sluttfase: MEDLEMMER.filter(m => slutt[m.id]).map(m => m.navn), alleSlutt
     };
     const flyttet = new Set();
 
@@ -1131,8 +1178,9 @@ function lagForslag(medBytte) {
     const bruktGrad = (m, nr) => { const u = utfort(m, nr); return u === 0 ? 0 : u < kvote(m) / 2 ? 1 : 2; };
     const mottaker = (liste, v) => {
         const mulige = liste.filter(m => m.id !== v.fra.id && kanTa(m));
-        const sorter = (a, b) => underMal(b) - underMal(a) || bruktGrad(a, v.nr) - bruktGrad(b, v.nr) ||
-            poeng(b) - poeng(a) || igjenHos(b, v.nr) - igjenHos(a, v.nr);
+        // Medlemmer i sluttfase velges sist
+        const sorter = (a, b) => underMal(b) - underMal(a) || Number(slutt[a.id]) - Number(slutt[b.id]) ||
+            bruktGrad(a, v.nr) - bruktGrad(b, v.nr) || poeng(b) - poeng(a) || igjenHos(b, v.nr) - igjenHos(a, v.nr);
         // Helst en som har noe igjen å pare med væren; ellers den som trenger flest værer
         return mulige.filter(m => igjenHos(m, v.nr) > 0).sort(sorter)[0] || mulige.sort(sorter)[0];
     };
@@ -1202,12 +1250,13 @@ function lagForslag(medBytte) {
     // 1) Innad i avdelingene. Mottakeren må ha noe igjen å pare med væren. Helst en som er under «Ende med».
     //    Er alle på eller over målet sitt, kan væren likevel byttes: mottakeren tar imot denne og sender fra seg
     //    en annen i trinn A2, så antallet blir riktig og værene roterer.
+    //    Medlemmer i sluttfase verken sender eller får værer her: «ferdig» betyr ikke lenger noe for dem.
     const sorterMottaker = v => (a, b) => underMal(b) - underMal(a) || bruktGrad(a, v.nr) - bruktGrad(b, v.nr) ||
         poeng(b) - poeng(a) || igjenHos(b, v.nr) - igjenHos(a, v.nr);
     const overMal = m => mal(m) === null ? 0 : Math.max(0, antallEtter(m) + 1 - mal(m));
     for (const v of vaerer) {
-        if (!ledig(v) || !erFerdig(v.fra, v.nr) || faa(v)) continue;
-        const mulige = MEDLEMMER.filter(m => m.avd === v.fra.avd && m.id !== v.fra.id && igjenHos(m, v.nr) > 0);
+        if (!ledig(v) || slutt[v.fra.id] || !erFerdig(v.fra, v.nr) || faa(v)) continue;
+        const mulige = MEDLEMMER.filter(m => m.avd === v.fra.avd && m.id !== v.fra.id && !slutt[m.id] && igjenHos(m, v.nr) > 0);
         const til = mulige.filter(kanTa).sort(sorterMottaker(v))[0]
                  || mulige.slice().sort((a, b) => overMal(a) - overMal(b) || sorterMottaker(v)(a, b))[0];
         if (til) flytt(v, til, res.intern[v.fra.avd]);   // ellers: kanskje over til den andre avdelingen
@@ -1272,16 +1321,17 @@ function lagForslag(medBytte) {
     //  2) Værene fordeles mellom avdelingene i forhold til hvor mange søyer som er igjen å pare («Mangler paring»).
     //     Hvilende værer telles med. Avdelingen som har for få, får det den mangler.
     // Er bare én retning satt for hånd, justeres den andre så fordelingen blir riktig.
+    // Er alle i sluttfase, blir værene stående: målet er fordelingen slik den er nå.
     {
         const sumI = (avd, fn) => MEDLEMMER.filter(m => m.avd === avd).reduce((s, m) => s + fn(m), 0);
         // Antall i Nordre før noen flytting mellom avdelingene
         const forN = sumI("Nordre", antallEtter) - kryss("Søndre", "Nordre") + kryss("Nordre", "Søndre");
         const totalt = sumI("Nordre", antallEtter) + sumI("Søndre", antallEtter);
         const bN = sumI("Nordre", behov), bS = sumI("Søndre", behov);
-        const malNord = bN + bS > 0 ? Math.round(totalt * bN / (bN + bS)) : forN;
+        const malNord = !alleSlutt && bN + bS > 0 ? Math.round(totalt * bN / (bN + bS)) : forN;
         const diff = malNord - forN;   // > 0: Nordre trenger flere, < 0: Søndre trenger flere
         // Værer som er ferdige i sin avdeling og har mer igjen å gjøre i den andre
-        const maaOver = avd => vaerer.filter(v => v.fra.avd === avd && ledig(v) && !unngaa(v) &&
+        const maaOver = avd => alleSlutt ? 0 : vaerer.filter(v => v.fra.avd === avd && ledig(v) && !unngaa(v) &&
             restI(avd, v.nr) === 0 && restI(andreAvd(avd), v.nr) > 0).length;
         const ferdigSor = maaOver("Nordre"), ferdigNord = maaOver("Søndre");
         const s = byttAntall.tilSor, n = byttAntall.tilNord;
@@ -1299,15 +1349,26 @@ function lagForslag(medBytte) {
     }
 
     if (medBytte) {
-        const kandidater = avd => vaerer
-            .filter(v => v.fra.avd === avd && ledig(v))
-            .map(v => ({ ...v, poeng: restI(andreAvd(avd), v.nr) - restI(avd, v.nr), annet: restI(andreAvd(avd), v.nr) }))
-            .filter(v => v.annet > 0)   // må ha noe igjen å gjøre i den andre avdelingen
-            // Værer med få parringer og værer som nylig kom fra den andre avdelingen tas bare med når antallet
-            // i den retningen er satt for hånd, og da sist
-            .filter(v => !unngaa(v) || byttAntall[avd === "Nordre" ? "tilSor" : "tilNord"] !== AUTO)
-            .sort((a, b) => krysRang(a) - krysRang(b) || brukteI(avd, b.nr) - brukteI(avd, a.nr) || b.poeng - a.poeng)
-            .slice(0, 10);
+        const kandidater = avd => {
+            const tatt = {};   // antall kandidater per medlem i sluttfase
+            return vaerer
+                .filter(v => v.fra.avd === avd && ledig(v))
+                .map(v => ({ ...v, poeng: restI(andreAvd(avd), v.nr) - restI(avd, v.nr), annet: restI(andreAvd(avd), v.nr) }))
+                .filter(v => v.annet > 0)   // må ha noe igjen å gjøre i den andre avdelingen
+                // Værer med få parringer og værer som nylig kom fra den andre avdelingen tas bare med når antallet
+                // i den retningen er satt for hånd, og da sist
+                .filter(v => !unngaa(v) || byttAntall[avd === "Nordre" ? "tilSor" : "tilNord"] !== AUTO)
+                .sort((a, b) => krysRang(a) - krysRang(b) || brukteI(avd, b.nr) - brukteI(avd, a.nr) || b.poeng - a.poeng)
+                // Et medlem i sluttfase beholder minst MIN_VAERER værer
+                .filter(v => {
+                    if (!slutt[v.fra.id]) return true;
+                    const n = (tatt[v.fra.id] || 0) + 1;
+                    if (antallEtter(v.fra) - n < MIN_VAERER) return false;
+                    tatt[v.fra.id] = n;
+                    return true;
+                })
+                .slice(0, 10);
+        };
 
         const nord = kandidater("Nordre"), sor = kandidater("Søndre");
 
@@ -1376,12 +1437,14 @@ function lagForslag(medBytte) {
     // C) Ingen skal i utgangspunktet ha færre enn MIN_VAERER værer med noe igjen å pare. Mangler noen, hentes
     //    værer som er nye eller lite brukt hos mottakeren, helst fra samme avdeling, helst værer som er ferdige
     //    eller har minst igjen der de står. Den som gir, beholder selv minst MIN_VAERER.
+    //    For et medlem i sluttfase teller alle levende værer, uansett kvote.
     const sluttHos = () => {
         const s = new Map(vaerer.map(v => [v.nr, v.fra]));
         alleFlytt().forEach(x => s.set(x.nr, x.til));
         return s;
     };
-    const brukbareHos = (m, s) => vaerer.filter(v => s.get(v.nr).id === m.id && igjenHos(m, v.nr) > 0).length;
+    const brukbar = (m, v) => slutt[m.id] || igjenHos(m, v.nr) > 0;
+    const brukbareHos = (m, s) => vaerer.filter(v => s.get(v.nr).id === m.id && brukbar(m, v)).length;
     for (let runde = 0; runde < 20; runde++) {
         const s = sluttHos();
         const m = MEDLEMMER.filter(x => brukbareHos(x, s) < MIN_VAERER)
@@ -1394,8 +1457,8 @@ function lagForslag(medBytte) {
             return Math.abs(n - so) > 1 ? 1 : 0;
         };
         const kilde = vaerer
-            .filter(v => ledig(v) && v.fra.id !== m.id && igjenHos(m, v.nr) > 0 && kanAvgi(v.fra) &&
-                brukbareHos(v.fra, s) - (igjenHos(v.fra, v.nr) > 0 ? 1 : 0) >= MIN_VAERER &&
+            .filter(v => ledig(v) && v.fra.id !== m.id && (slutt[m.id] || igjenHos(m, v.nr) > 0) && kanAvgi(v.fra) &&
+                brukbareHos(v.fra, s) - (brukbar(v.fra, v) ? 1 : 0) >= MIN_VAERER &&
                 (v.fra.avd === m.avd || !unngaa(v)))
             .sort((a, c) =>
                 (a.fra.avd === m.avd ? 0 : 1) - (c.fra.avd === m.avd ? 0 : 1) ||   // helst samme avdeling
@@ -1444,9 +1507,11 @@ function lagForslag(medBytte) {
         const s = sluttHos();
         MEDLEMMER.forEach(m => {
             const n = brukbareHos(m, s);
-            if (n < MIN_VAERER) K.push({ ok: false,
-                tekst: `${m.navn} har bare ${n} ${n === 1 ? "vær" : "værer"} med noe igjen å pare etter flyttingene (minst ${MIN_VAERER}). ` +
-                       "Fant ingen flere som kan flyttes hit uten at andre får for få. Legg inn et prioritert ønske om nødvendig." });
+            if (n < MIN_VAERER) K.push({ ok: false, tekst: slutt[m.id]
+                ? `${m.navn} har bare ${n} ${n === 1 ? "vær" : "værer"} (minst ${MIN_VAERER}, så søyer i omløp kan gå til en annen vær). ` +
+                  "Fant ingen som kan flyttes hit uten at andre får for få. Legg inn et prioritert ønske om nødvendig."
+                : `${m.navn} har bare ${n} ${n === 1 ? "vær" : "værer"} med noe igjen å pare etter flyttingene (minst ${MIN_VAERER}). ` +
+                  "Fant ingen flere som kan flyttes hit uten at andre får for få. Legg inn et prioritert ønske om nødvendig." });
         });
     }
 
@@ -1689,11 +1754,9 @@ function lagreInnstHtml() {
     </div>`;
 }
 
-function forutsetningerHtml(f) {
-    const tallValg = (fra, til, valgt, tom) => (tom !== undefined ? `<option value="">${tom}</option>` : "") +
-        Array.from({ length: til - fra + 1 }, (_, i) => fra + i).map(n =>
-            `<option value="${n}"${n === valgt ? " selected" : ""}>${n}</option>`).join("");
-
+// Listen over prioriterte ønsker med knapp for nytt ønske (brukes på Logistikk-siden og julesiden)
+function foringerHtml() {
+    if (!harBeskjeder()) return '<p class="notat">Prioriterte ønsker er ikke satt opp.</p>';
     const rader = foringer.map(fo => {
         const v = vaerData.find(x => x["Kåringsnr"] === fo.nr);
         const utfort = v && v["Hos"] === fo.til;
@@ -1706,6 +1769,13 @@ function forutsetningerHtml(f) {
             <small>Lagt inn av ${esc(fo.navn)}, ${esc(lappTid(fo.tid))}${erDod(v) ? ". Væren er død, og ønsket kan slettes." : utfort ? ". Væren står der den skal, og ønsket kan slettes." : ""}</small>
         </div>`;
     }).join("");
+    return `${rader}<div id="nyForing">${foringKnapp()}</div>`;
+}
+
+function forutsetningerHtml(f) {
+    const tallValg = (fra, til, valgt, tom) => (tom !== undefined ? `<option value="">${tom}</option>` : "") +
+        Array.from({ length: til - fra + 1 }, (_, i) => fra + i).map(n =>
+            `<option value="${n}"${n === valgt ? " selected" : ""}>${n}</option>`).join("");
 
     const kravRader = AVDELINGER.map(a => `
         <tr class="avdrad"><td colspan="5">${a}</td></tr>` + MEDLEMMER.filter(m => m.avd === a).map(m => {
@@ -1726,7 +1796,9 @@ function forutsetningerHtml(f) {
     const byttValg = retning => `<option value="${AUTO}"${byttAntall[retning] === AUTO ? " selected" : ""}>Automatisk</option>` +
         tallValg(0, MAKS_BYTTE, byttAntall[retning]);
     const a = f.bytte.auto, bb = f.bytte;
-    const autoTekst = a && (byttAntall.tilSor === AUTO || byttAntall.tilNord === AUTO) ? `
+    const autoTekst = f.alleSlutt
+        ? `<p class="notat forklaring" style="margin-top:0"><b>Sluttfase:</b> Alle har nesten alle søyene paret, så det foreslås ikke noe automatisk bytte mellom avdelingene.</p>`
+        : a && (byttAntall.tilSor === AUTO || byttAntall.tilNord === AUTO) ? `
         <p class="notat forklaring" style="margin-top:0"><b>Automatisk:</b> Ut fra hvor mange søyer som er igjen å pare, bør Nordre ha
             ca. ${a.malNord} og Søndre ca. ${a.malSor} av ${a.totalt} værer (nå ${a.forN} / ${a.forS}, hvilende værer telles med).
             ${byttAntall.tilSor === AUTO && byttAntall.tilNord === AUTO
@@ -1767,7 +1839,7 @@ function forutsetningerHtml(f) {
         <p class="notat forklaring" style="margin-top:0">Her legger hvert medlem inn værer de ønsker flyttet ved neste flytting.
             Ønskene legges inn først og går foran de automatiske forslagene, også for værer som hviler.
             Alle ser dem. Du trenger navnet ditt og koden for å legge inn eller slette et ønske.</p>
-        ${harBeskjeder() ? `${rader}<div id="nyForing">${foringKnapp()}</div>` : '<p class="notat">Prioriterte ønsker er ikke satt opp.</p>'}
+        ${foringerHtml()}
         ${endret ? `<div class="liten" onclick="nullstillForutsetninger()">Nullstill alt</div>` : ""}
     </div>`;
 }
@@ -1867,14 +1939,9 @@ function vekslForklaringer() {
     if (k) k.textContent = visForklaringer ? "ⓘ Skjul forklaringer" : "ⓘ Vis forklaringer";
 }
 
-function visLogistikk() {
-    visning = visLogistikk;
-    const status = byttStatus();
-    const visBytte = status.trengs || visByttLikevel;
-    const f = lagForslag(visBytte);
-    sisteForslag = f;
-
-    const kort = fs => fs.map(x => `
+// Ett kort per flytting
+function flyttKort(fs) {
+    return fs.map(x => `
         <div class="forslag">
             <div>${x.merke ? `<span class="fastmerke">${esc(x.merke)}</span>` : ""}${stjerne(x.nr)}<b style="cursor:pointer" onclick="visVaer('${esc(x.nr)}', 'logistikk')">${esc(x.navn)}</b>${nrTag(x.nr)}${obsMerkeNr(x.nr)}</div>
             <div class="rute">${esc(x.fra.navn)} <span class="pil">→</span> ${esc(x.til.navn)}
@@ -1883,16 +1950,92 @@ function visLogistikk() {
                 ${esc(x.til.navn)} har ${igjenHos(x.til, x.nr)} igjen på denne (${utfort(x.til, x.nr)} / ${kvote(x.til)})
                 og ${behov(x.til)} søyer igjen å pare.</small>
         </div>`).join("");
+}
+const alleFlyttinger = f => [...f.faste, ...f.maaGi, ...f.intern["Søndre"], ...f.intern["Nordre"],
+                             ...f.bytte.tilSor, ...f.bytte.tilNord, ...f.ekstra];
+
+// ---------- Julesiden (sluttfase for alle) ----------
+// Vises i stedet for Logistikk når alle medlemmene er i sluttfase. Viser værene som ennå ikke har nådd
+// MAL_PARRINGER, gruppert etter hvor de står, og lar medlemmene legge inn prioriterte ønsker som vanlig.
+// «Vis full logistikk» nederst gir den vanlige siden.
+function visJul(f) {
+    const igjen = avd => MEDLEMMER.filter(m => m.avd === avd).reduce((s, m) => s + imp.medlem[m.id].mangler, 0);
+    const under = Object.entries(imp.vaerer).map(([nr, v]) => {
+        const a = vaerData.find(x => x["Kåringsnr"] === nr);
+        return { nr, a, navn: a ? a["Vær"] : v.navn, hos: a ? holder(a) : null, netto: v.netto };
+    }).filter(r => r.a && !erDod(r.a) && r.netto < MAL_PARRINGER)
+      .sort((x, y) => x.netto - y.netto || x.navn.localeCompare(y.navn, "no"));
+
+    const kort = r => `
+        <div class="julkort" onclick="visVaer('${esc(r.nr)}', 'logistikk')">
+            <div class="sl"><span>${stjerne(r.nr)}<b>${esc(r.navn)}</b>${nrTag(r.nr)}${obsMerke(r.a)}
+                ${r.hos ? `<small>${esc(r.hos.navn)}</small>` : ""}</span>
+                <b>${r.netto} / ${MAL_PARRINGER}</b></div>
+            <div class="spor"><div class="fyll" style="width:${Math.min(100, r.netto / MAL_PARRINGER * 100)}%;background:#c62828"></div></div>
+            <span class="julmangler">Mangler ${MAL_PARRINGER - r.netto}</span>
+        </div>`;
+    const grupper = AVDELINGER.map(avd => {
+        const liste = under.filter(r => r.hos && r.hos.avd === avd);
+        return liste.length ? `<h4 class="julavd">Står i ${avd}</h4>${liste.map(kort).join("")}` : "";
+    }).join("") + (under.some(r => !r.hos) ? `<h4 class="julavd">Uten «Hos»</h4>${under.filter(r => !r.hos).map(kort).join("")}` : "");
+
+    const sno = Array.from({ length: 14 }, (_, i) =>
+        `<span class="sno" style="left:${(i * 37 + 5) % 100}%;animation-duration:${6 + (i * 7) % 6}s;animation-delay:-${(i * 13) % 8}s;font-size:${10 + (i * 5) % 10}px">❄</span>`).join("");
+
+    const flyttinger = alleFlyttinger(f);
+    const avvik = f.kontroll.some(k => !k.ok);
+
+    document.getElementById("app").innerHTML = `
+    <div class="tilbake" onclick="visForside()">← Tilbake</div>
+    ${advarsler.map(a => `<div class="feil">${esc(a)}</div>`).join("")}
+    <div class="julhode">${sno}
+        <div class="julikon">🎄</div>
+        <h2>Sluttspurt før jul</h2>
+        <p>Nesten alle søyene er paret. Værene blir stående der de er, med mindre noen ønsker noe annet.</p>
+    </div>
+    <div class="tall">
+        <div><b>${igjen("Søndre")}</b>søyer igjen i Søndre</div>
+        <div><b>${igjen("Nordre")}</b>søyer igjen i Nordre</div>
+        <div><b>${under.length}</b>værer under ${MAL_PARRINGER}</div>
+    </div>
+    ${flyttinger.length || laaste.length ? minOversiktHtml(f) : ""}
+
+    <h3 class="julavsnitt">Værer under ${MAL_PARRINGER} parringer</h3>
+    ${under.length ? `<p class="notat">Disse har ennå ikke nådd målet. Har du søyer igjen eller noen som kommer i omløp,
+        kan det være lurt å bruke dem. Trykk på en vær for å se den hos alle.</p>${grupper}`
+        : `<p class="notat">Alle værene har nådd ${MAL_PARRINGER} parringer. 🎉</p>`}
+
+    <h3 class="julavsnitt" id="foringer">Ønske om vær</h3>
+    <p class="notat">Vil du ha en bestemt vær, eller sende en fra deg? Legg det inn her. Alle ser ønskene.</p>
+    <div class="skjema">${foringerHtml()}</div>
+
+    <h3 class="julavsnitt">Flyttinger</h3>
+    ${flyttinger.length ? flyttKort(flyttinger) : '<p class="notat">Ingen flyttinger. Værene blir stående der de er.</p>'}
+    ${f.foringsfeil.map(a => `<div class="feil">${esc(a)}</div>`).join("")}
+    ${avvik ? kontrollHtml(f) : ""}
+    ${flyttinger.length ? `<div id="laasOmraade">${harBeskjeder() ? laasKnapp() : ""}</div>` : ""}
+    <div class="lapper" id="laaste"></div>
+    <div class="liten" onclick="settFullLogistikk(true)">Vis full logistikk</div>`;
+    document.body.classList.toggle("forklaringer", visForklaringer);
+    tegnLaaste();
+}
+
+function visLogistikk() {
+    visning = visLogistikk;
+    const status = byttStatus();
+    const visBytte = status.trengs || visByttLikevel;
+    const f = lagForslag(visBytte);
+    sisteForslag = f;
+    if (f.alleSlutt && !visFullLogistikk) { visJul(f); return; }
 
     const seksjon = (tittel, fs) => `
         <h3 class="avsnitt">${tittel}</h3>
-        ${fs.length ? kort(fs) : '<p class="notat">Ingen forslag akkurat nå.</p>'}`;
+        ${fs.length ? flyttKort(fs) : '<p class="notat">Ingen forslag akkurat nå.</p>'}`;
 
     const st = f.stjerner;
     // Alle flyttinger samles etter hva som skal kjøres, uansett hvorfor de foreslås
     // (prioritert ønske, «sende fra seg», ferdig vær, bytte eller ønsket antall).
-    const alle = [...f.faste, ...f.maaGi, ...f.intern["Søndre"], ...f.intern["Nordre"],
-                  ...f.bytte.tilSor, ...f.bytte.tilNord, ...f.ekstra];
+    const alle = alleFlyttinger(f);
     const innad = avd => alle.filter(x => x.fra.avd === avd && x.til.avd === avd);
     const mellom = (fra, til) => alle.filter(x => x.fra.avd === fra && x.til.avd === til);
     const tilSor = mellom("Nordre", "Søndre"), tilNord = mellom("Søndre", "Nordre");
@@ -1900,18 +2043,25 @@ function visLogistikk() {
 
     const byttedel = `
         ${harMellom ? `
-        ${tilSor.length ? `<h4>Fra Nordre til Søndre</h4>${kort(tilSor)}` : ""}
-        ${tilNord.length ? `<h4>Fra Søndre til Nordre</h4>${kort(tilNord)}` : ""}`
-        : `<p class="notat">${visBytte ? "Ingen værer skal fraktes mellom avdelingene med disse forutsetningene." : "Ikke nødvendig ennå."}</p>`}
+        ${tilSor.length ? `<h4>Fra Nordre til Søndre</h4>${flyttKort(tilSor)}` : ""}
+        ${tilNord.length ? `<h4>Fra Søndre til Nordre</h4>${flyttKort(tilNord)}` : ""}`
+        : `<p class="notat">${visBytte ? "Ingen værer skal fraktes mellom avdelingene med disse forutsetningene." : f.alleSlutt ? "Ikke nødvendig i sluttfasen." : "Ikke nødvendig ennå."}</p>`}
         ${visBytte
             ? (status.trengs ? "" : '<div class="liten" onclick="settByttLikevel(false)">Skjul forslag til bytte</div>')
             : '<div class="liten" onclick="settByttLikevel(true)">Vis forslag til bytte likevel</div>'}`;
+
+    const sluttinfo = f.sluttfase.length ? `
+    <div class="sluttinfo"><b>Sluttfase${f.alleSlutt ? " for alle" : ` for ${esc(f.sluttfase.join(", ").replace(/, ([^,]*)$/, " og $1"))}`}.</b>
+        Under ${Math.round(SLUTTFASE_ANDEL * 100)} % av søyene gjenstår. Værene der blir stående, og flyttes bare hvis
+        noen ellers får færre enn ${MIN_VAERER} værer.</div>` : "";
 
     document.getElementById("app").innerHTML = `
     <div class="tilbake" onclick="visForside()">← Tilbake</div>
     ${advarsler.map(a => `<div class="feil">${esc(a)}</div>`).join("")}
     <div class="tittelrad"><h2>Logistikk</h2>
         <span class="forklaringknapp" id="forklaringKnapp" onclick="vekslForklaringer()">${visForklaringer ? "ⓘ Skjul forklaringer" : "ⓘ Vis forklaringer"}</span></div>
+    ${f.alleSlutt ? `<div class="liten" onclick="settFullLogistikk(false)">🎄 Tilbake til juleoversikten</div>` : ""}
+    ${sluttinfo}
     ${minOversiktHtml(f)}
     <div class="tips">
         <b>Har du et bestemt ønske til neste flytting?</b>
@@ -1929,6 +2079,8 @@ function visLogistikk() {
         så jevnt som mulig, slik at det er minst én i hver avdeling. Værer med 💤 Hvile foreslås ikke flyttet.
         Døde værer (<span class="dodnavn">▲</span>) flyttes aldri og telles ikke med.
         En vær regnes ikke som ferdig hos et medlem før den har minst ${MIN_KVOTE} parringer der.
+        Et medlem er i sluttfase når under ${Math.round(SLUTTFASE_ANDEL * 100)} % av avlssøyene gjenstår: da flyttes værer bare hvis
+        medlemmet ellers får færre enn ${MIN_VAERER}, og kvoten gjelder ikke lenger.
         De automatiske forslagene bygger på hvem som står som «Hos» i appdata.csv.</p>
     ${forutsetningerHtml(f)}
     ${f.foringsfeil.map(a => `<div class="feil">${esc(a)}</div>`).join("")}
