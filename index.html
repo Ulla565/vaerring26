@@ -451,7 +451,7 @@ const holder = v => MEDLEMMER.find(m => m.navn === v["Hos"]);
 // ellers får færre enn MIN_VAERER (to værer gjør at søyer i omløp kan gå til en annen vær).
 // Er alle medlemmene i sluttfase, viser Logistikk julesiden i stedet.
 // For testing: legg til ?sluttfase=1 (tving sluttfase) eller ?sluttfase=0 (slå av) bak adressen.
-const SLUTTFASE_ANDEL = 0.10;
+const SLUTTFASE_ANDEL = 0.12;
 const SLUTTFASE_TVING = (() => {
     try { const p = new URLSearchParams(location.search).get("sluttfase"); return p === "1" ? true : p === "0" ? false : null; }
     catch (e) { return null; }
